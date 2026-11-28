@@ -1,0 +1,584 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""StarRail-Toolbox 崩铁统一工具箱主程序入口。
+
+特性：
+  - 微内核桌面壳：Python + pywebview (Edge WebView2) 无边框居中窗口、单实例前置；
+  - 本地 HTTP API：仅绑定 127.0.0.1:8730（占用自动顺延），所有写操作校验 X-SR-Request + Origin；
+  - 生态统一管理：平级模块自动探测、.git 开发态保护、多源测速下载、Range 断点续传、SHA256 校验与共享底库诊断。
+"""
+import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import ctypes
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from core.datahub import get_datahub_status
+from core.downloader import TaskManager
+from core.installer import install_from_github, install_from_zip, uninstall_module
+from core.launcher import launch_module, probe_all_running
+from core.mirrors import MirrorManager
+from core.paths import (
+    get_app_dir,
+    get_hub_parent_dir,
+    get_resource_dir,
+    get_webview_profile_dir,
+)
+from core.registry import (
+    fetch_latest_release,
+    is_valid_id,
+    list_modules,
+    read_registry,
+    read_toolbox_manifest,
+)
+
+WINDOW_TITLE = "星穹统一工具箱 - StarRail-Toolbox"
+SERVER_NAME = "toolbox_app.py"
+DEFAULT_PORT = 8730
+WIN_WIDTH = 1060
+WIN_HEIGHT = 700
+WIN_MIN_SIZE = (840, 580)
+BG_COLOR = "#0b0f1a"
+
+MIME = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".svg": "image/svg+xml",
+    ".ico": "image/x-icon",
+    ".webp": "image/webp",
+}
+
+
+def _safe_stdout():
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
+def _get_work_area():
+    if os.name == "nt":
+        try:
+            class RECT(ctypes.Structure):
+                _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                            ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+            rect = RECT()
+            if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rect), 0):
+                return rect.left, rect.top, rect.right, rect.bottom
+        except Exception:
+            pass
+    return 0, 0, 1920, 1040
+
+
+def _center_pos(width: int, height: int):
+    left, top, right, bottom = _get_work_area()
+    avail_w = max(width, right - left)
+    avail_h = max(height, bottom - top)
+    x = max(left, min(left + (avail_w - width) // 2, right - width))
+    y = max(top, min(top + (avail_h - height) // 2, bottom - height))
+    return int(x), int(y)
+
+
+def _focus_existing_window(title: str = WINDOW_TITLE) -> bool:
+    if os.name != "nt":
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        hwnd = user32.FindWindowW(None, title)
+        if not hwnd:
+            return False
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)
+        user32.SetForegroundWindow(hwnd)
+        return True
+    except Exception:
+        return False
+
+
+def _try_focus_running_instance(base_port: int = DEFAULT_PORT) -> bool:
+    for p in range(base_port, base_port + 5):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{p}/api/status", timeout=0.5) as resp:
+                if resp.status != 200:
+                    continue
+                info = json.loads(resp.read().decode("utf-8"))
+            if info.get("server") != SERVER_NAME:
+                continue
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{p}/api/focus",
+                data=b"{}",
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "Origin": f"http://127.0.0.1:{p}",
+                    "X-SR-Request": "1",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=1.0) as fr:
+                if fr.status == 200:
+                    return True
+        except Exception:
+            continue
+    return False
+
+
+def _open_folder_in_explorer(path: str) -> bool:
+    ap = os.path.abspath(path or "")
+    if not ap or not os.path.exists(ap):
+        return False
+    if os.path.isfile(ap):
+        ap = os.path.dirname(ap)
+    try:
+        if os.name == "nt":
+            os.startfile(ap)  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", ap])
+        else:
+            subprocess.Popen(["xdg-open", ap])
+        return True
+    except Exception:
+        return False
+
+
+def _notify_error(title: str, message: str):
+    try:
+        if sys.stderr is not None:
+            print(f"[{title}] {message}", file=sys.stderr, flush=True)
+    except Exception:
+        pass
+    try:
+        import tkinter as tk
+        from tkinter import messagebox
+        root = tk.Tk()
+        root.withdraw()
+        messagebox.showerror(title, message)
+        root.destroy()
+    except Exception:
+        pass
+
+
+class ToolboxState:
+    """集中管理运行时服务状态：镜像测速器、下载任务队列、远端版本缓存。"""
+
+    def __init__(self, app_dir: str | None = None):
+        self.app_dir = os.path.abspath(app_dir or get_app_dir())
+        self.manifest = read_toolbox_manifest(self.app_dir)
+        self.mirrors = MirrorManager(app_dir=app_dir)
+        self.tasks = TaskManager()
+        self._ver_lock = threading.Lock()
+        self._remote_versions: dict[str, dict] = {}
+        self.win_ref: list = [None]
+
+    def get_remote_versions(self) -> dict[str, dict]:
+        with self._ver_lock:
+            return dict(self._remote_versions)
+
+    def check_all_updates(self) -> dict[str, dict]:
+        reg = read_registry(self.app_dir)
+        targets = [m for m in reg if m.get("repo") and m.get("status") != "planned"]
+        results: dict[str, dict] = {}
+        if not targets:
+            return results
+
+        def _check_one(item: dict):
+            rel = fetch_latest_release(item.get("repo") or "", timeout=10)
+            if not rel:
+                return item["id"], None
+            tag = str(rel.get("tag_name") or "").lstrip("vV")
+            notes = str(rel.get("body") or "").strip()[:500]
+            return item["id"], {"version": tag, "tag": rel.get("tag_name") or "", "notes": notes}
+
+        with ThreadPoolExecutor(max_workers=min(5, len(targets))) as pool:
+            futs = [pool.submit(_check_one, item) for item in targets]
+            for fut in as_completed(futs):
+                try:
+                    mid, info = fut.result()
+                    if info:
+                        results[mid] = info
+                except Exception:
+                    pass
+
+        with self._ver_lock:
+            self._remote_versions.update(results)
+            return dict(self._remote_versions)
+
+    def start_install_task(self, mod_id: str) -> dict:
+        if not is_valid_id(mod_id):
+            raise ValueError(f"非法模块 ID：{mod_id}")
+        reg_item = next((m for m in read_registry(self.app_dir) if m["id"] == mod_id), None)
+        mod_name = str((reg_item or {}).get("name") or mod_id)
+        tid, cancel_ev = self.tasks.create_task(mod_id, mod_name, action="install")
+
+        def _worker():
+            try:
+                res = install_from_github(
+                    mod_id,
+                    mirror_mgr=self.mirrors,
+                    app_dir=self.app_dir,
+                    cancel_event=cancel_ev,
+                    progress_cb=lambda **kw: self.tasks.update(tid, **kw),
+                )
+                self.tasks.finish(tid, res)
+            except InterruptedError as e:
+                self.tasks.fail(tid, str(e), cancelled=True)
+            except Exception as e:
+                self.tasks.fail(tid, str(e), cancelled=False)
+
+        threading.Thread(target=_worker, name=f"sr-dl-{mod_id}", daemon=True).start()
+        return {"ok": True, "taskId": tid, "moduleId": mod_id}
+
+    def focus_window(self):
+        win = self.win_ref[0]
+        if win is not None:
+            try:
+                win.restore()
+            except Exception:
+                pass
+        _focus_existing_window(WINDOW_TITLE)
+
+
+def create_http_server(port: int, state: ToolboxState, web_dir: str):
+    """创建并绑定本地 HTTP 服务（127.0.0.1），端口冲突时自动顺延最多 10 个端口。"""
+    web_abs = os.path.abspath(web_dir)
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def _send_json(self, status: int, payload: dict):
+            raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _send_file(self, full_path: str):
+            ext = os.path.splitext(full_path)[1].lower()
+            ctype = MIME.get(ext, "application/octet-stream")
+            with open(full_path, "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _check_csrf(self) -> bool:
+            if self.headers.get("X-SR-Request") != "1":
+                self._send_json(403, {"ok": False, "error": "缺少 X-SR-Request 安全请求头"})
+                return False
+            origin = (self.headers.get("Origin") or "").strip()
+            if origin and not origin.startswith(("http://127.0.0.1:", "http://localhost:")):
+                self._send_json(403, {"ok": False, "error": "非法的本地 Origin"})
+                return False
+            return True
+
+        def _read_json_body(self) -> dict:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0:
+                return {}
+            if length > 2 * 1024 * 1024:
+                raise ValueError("请求体过大")
+            raw = self.rfile.read(length).decode("utf-8")
+            data = json.loads(raw) if raw.strip() else {}
+            return data if isinstance(data, dict) else {}
+
+        def do_GET(self):
+            parsed = urllib.parse.urlsplit(self.path)
+            path = parsed.path
+
+            if path == "/api/status":
+                self._send_json(200, {
+                    "ok": True,
+                    "server": SERVER_NAME,
+                    "version": state.manifest.get("version") or "0.1.0",
+                    "appDir": state.app_dir,
+                    "hubParentDir": get_hub_parent_dir(state.app_dir),
+                    "activeTasks": state.tasks.active_count(),
+                })
+                return
+
+            if path == "/api/modules":
+                running = probe_all_running(state.app_dir)
+                mods = list_modules(
+                    app_dir=state.app_dir,
+                    running_map=running,
+                    remote_versions=state.get_remote_versions(),
+                )
+                self._send_json(200, {"ok": True, "modules": mods})
+                return
+
+            if path == "/api/tasks":
+                self._send_json(200, {"ok": True, "tasks": state.tasks.list_tasks()})
+                return
+
+            if path == "/api/mirrors":
+                self._send_json(200, {"ok": True, **state.mirrors.get_status()})
+                return
+
+            if path == "/api/datahub":
+                self._send_json(200, {"ok": True, **get_datahub_status(state.app_dir)})
+                return
+
+            # 静态前端文件
+            rel = "index.html" if path in ("", "/") else path.lstrip("/")
+            if ".." in rel.split("/"):
+                self._send_json(403, {"ok": False, "error": "Forbidden"})
+                return
+            full = os.path.abspath(os.path.join(web_abs, *rel.split("/")))
+            try:
+                in_web = os.path.commonpath([web_abs, full]) == web_abs
+            except ValueError:
+                in_web = False
+            if in_web and os.path.isfile(full):
+                self._send_file(full)
+                return
+            self._send_json(404, {"ok": False, "error": "Not Found"})
+
+        def do_POST(self):
+            if not self._check_csrf():
+                return
+            parsed = urllib.parse.urlsplit(self.path)
+            path = parsed.path
+
+            try:
+                body = self._read_json_body()
+            except Exception as e:
+                self._send_json(400, {"ok": False, "error": str(e)})
+                return
+
+            try:
+                if path == "/api/focus":
+                    state.focus_window()
+                    self._send_json(200, {"ok": True})
+                    return
+
+                if path == "/api/modules/check-updates":
+                    vers = state.check_all_updates()
+                    self._send_json(200, {"ok": True, "versions": vers})
+                    return
+
+                if path == "/api/mirrors/probe":
+                    res = state.mirrors.probe_all(force=True)
+                    self._send_json(200, {"ok": True, **res})
+                    return
+
+                if path == "/api/mirrors/select":
+                    sel = state.mirrors.select_mirror(str(body.get("id") or "auto"))
+                    self._send_json(200, {"ok": True, "selectedId": sel, **state.mirrors.get_status()})
+                    return
+
+                if path == "/api/mirrors/refresh":
+                    info = state.mirrors.refresh_remote_config()
+                    self._send_json(200, {"ok": True, **info, **state.mirrors.get_status()})
+                    return
+
+                if path == "/api/open-dir":
+                    target = str(body.get("path") or "").strip() or get_hub_parent_dir(state.app_dir)
+                    ok = _open_folder_in_explorer(target)
+                    self._send_json(200 if ok else 404, {"ok": ok, "path": target})
+                    return
+
+                parts = [p for p in path.split("/") if p]
+                # /api/modules/<id>/<action>
+                if len(parts) == 4 and parts[0] == "api" and parts[1] == "modules":
+                    mod_id, action = parts[2], parts[3]
+                    if action == "install":
+                        res = state.start_install_task(mod_id)
+                        self._send_json(200, res)
+                        return
+                    if action == "import":
+                        zip_path = str(body.get("zipPath") or "").strip()
+                        res = install_from_zip(mod_id, zip_path, app_dir=state.app_dir)
+                        self._send_json(200, res)
+                        return
+                    if action == "launch":
+                        res = launch_module(mod_id, payload=body.get("payload"), app_dir=state.app_dir)
+                        self._send_json(200, res)
+                        return
+
+                # /api/tasks/<tid>/cancel
+                if len(parts) == 4 and parts[0] == "api" and parts[1] == "tasks" and parts[3] == "cancel":
+                    ok = state.tasks.cancel(parts[2])
+                    self._send_json(200 if ok else 404, {"ok": ok})
+                    return
+
+                self._send_json(404, {"ok": False, "error": "未知接口"})
+            except Exception as e:
+                self._send_json(400, {"ok": False, "error": str(e)})
+
+        def do_DELETE(self):
+            if not self._check_csrf():
+                return
+            parts = [p for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
+            if len(parts) == 3 and parts[0] == "api" and parts[1] == "modules":
+                try:
+                    res = uninstall_module(parts[2], app_dir=state.app_dir)
+                    self._send_json(200, res)
+                except Exception as e:
+                    self._send_json(400, {"ok": False, "error": str(e)})
+                return
+            self._send_json(404, {"ok": False, "error": "未知接口"})
+
+    for p in range(port, port + 10):
+        try:
+            httpd = ThreadingHTTPServer(("127.0.0.1", p), Handler)
+            return httpd, p
+        except OSError:
+            continue
+    return None, 0
+
+
+def main(argv=None) -> int:
+    _safe_stdout()
+    parser = argparse.ArgumentParser(description="StarRail-Toolbox 崩铁统一工具箱")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="本地 HTTP 端口（默认 8730）")
+    parser.add_argument("--debug", action="store_true", help="开启 WebView DevTools 调试")
+    parser.add_argument("--smoke-test", action="store_true", help="冒烟测试模式：验证窗口与 API 后自动退出")
+    args = parser.parse_args(argv)
+
+    if not args.smoke_test and _try_focus_running_instance(args.port):
+        return 0
+
+    try:
+        import webview
+    except ImportError:
+        _notify_error("未安装 pywebview", "未检测到 pywebview，请先运行：pip install pywebview")
+        return 1
+
+    state = ToolboxState()
+    web_dir = os.path.join(get_resource_dir(), "web")
+    if not os.path.isdir(web_dir):
+        web_dir = os.path.join(get_app_dir(), "web")
+
+    httpd, actual_port = create_http_server(args.port, state, web_dir)
+    if httpd is None:
+        _notify_error("端口被占用", f"端口 {args.port}-{args.port + 9} 均已被占用。")
+        return 1
+
+    threading.Thread(target=httpd.serve_forever, name="sr-toolbox-http", daemon=True).start()
+    # 启动后后台异步做一次镜像测速，不阻塞首屏渲染
+    if not args.smoke_test:
+        threading.Thread(target=state.mirrors.probe_all, kwargs={"force": False}, daemon=True).start()
+
+    class ToolboxWindowAPI:
+        def __init__(self):
+            self._max = False
+
+        def minimize(self):
+            if state.win_ref[0] is not None:
+                state.win_ref[0].minimize()
+
+        def toggle_maximize(self):
+            w = state.win_ref[0]
+            if w is None:
+                return False
+            if self._max:
+                w.restore()
+                self._max = False
+            else:
+                w.maximize()
+                self._max = True
+            return self._max
+
+        def close(self):
+            if state.win_ref[0] is not None:
+                state.win_ref[0].destroy()
+
+        def pick_zip_file(self):
+            w = state.win_ref[0]
+            if w is None:
+                return ""
+            try:
+                res = w.create_file_dialog(
+                    webview.OPEN_DIALOG,
+                    allow_multiple=False,
+                    file_types=("模块压缩包 (*.zip)", "所有文件 (*.*)"),
+                )
+                if res and len(res) > 0:
+                    return str(res[0])
+            except Exception:
+                pass
+            return ""
+
+        def open_folder(self, path: str = ""):
+            return _open_folder_in_explorer(path or get_hub_parent_dir(state.app_dir))
+
+    wx, wy = _center_pos(WIN_WIDTH, WIN_HEIGHT)
+    url = f"http://127.0.0.1:{actual_port}/index.html"
+    win = webview.create_window(
+        WINDOW_TITLE,
+        url=url,
+        js_api=ToolboxWindowAPI(),
+        x=wx,
+        y=wy,
+        width=WIN_WIDTH,
+        height=WIN_HEIGHT,
+        min_size=WIN_MIN_SIZE,
+        resizable=True,
+        frameless=True,
+        easy_drag=False,
+        shadow=True,
+        background_color=BG_COLOR,
+        text_select=True,
+        zoomable=True,
+    )
+    state.win_ref[0] = win
+
+    smoke_ok = [True]
+
+    def _smoke(w):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{actual_port}/api/status", timeout=5) as r:
+                if r.status != 200:
+                    smoke_ok[0] = False
+            with urllib.request.urlopen(f"http://127.0.0.1:{actual_port}/api/modules", timeout=5) as r:
+                if r.status != 200:
+                    smoke_ok[0] = False
+            time.sleep(1.0)
+        except Exception:
+            smoke_ok[0] = False
+        finally:
+            try:
+                w.destroy()
+            except Exception:
+                pass
+
+    start_kw = {
+        "gui": "edgechromium" if os.name == "nt" else None,
+        "debug": args.debug,
+        "private_mode": False,
+        "storage_path": get_webview_profile_dir(),
+    }
+
+    try:
+        if args.smoke_test:
+            webview.start(_smoke, win, **start_kw)
+        else:
+            webview.start(**start_kw)
+    finally:
+        try:
+            httpd.shutdown()
+            httpd.server_close()
+        except Exception:
+            pass
+    return 0 if smoke_ok[0] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

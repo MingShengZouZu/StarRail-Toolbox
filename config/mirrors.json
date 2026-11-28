@@ -1,0 +1,42 @@
+{
+  "schema": "starrail-toolbox-mirrors-v1",
+  "updatedAt": "2026-11-28T00:00:00Z",
+  "remoteUrl": "https://raw.githubusercontent.com/MingShengZouZu/StarRail-Toolbox/main/config/mirrors.json",
+  "probeTimeoutSec": 4,
+  "cacheTtlSec": 600,
+  "probeTarget": "https://raw.githubusercontent.com/MingShengZouZu/StarRail-Toolbox/main/module.json",
+  "sources": [
+    {
+      "id": "r2-cdn",
+      "name": "官方加速 CDN（预留）",
+      "kind": "cdn-template",
+      "urlTemplate": "",
+      "priority": 10,
+      "enabled": false
+    },
+    {
+      "id": "ghfast",
+      "name": "GHFast 国内加速",
+      "kind": "gh-proxy",
+      "prefix": "https://ghfast.top/",
+      "priority": 20,
+      "enabled": true
+    },
+    {
+      "id": "ghproxy-net",
+      "name": "GHProxy 国内镜像",
+      "kind": "gh-proxy",
+      "prefix": "https://ghproxy.net/",
+      "priority": 30,
+      "enabled": true
+    },
+    {
+      "id": "github-direct",
+      "name": "GitHub 直连（兜底）",
+      "kind": "direct",
+      "prefix": "",
+      "priority": 100,
+      "enabled": true
+    }
+  ]
+}

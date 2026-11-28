@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""统一启动器与跨进程在线状态探测模块（/api/status 探活 + /api/push 窗口前置）。"""
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import glob
+import json
+import os
+import shutil
+import subprocess
+import sys
+import urllib.request
+
+from core.paths import find_core_data_dir, get_app_dir
+from core.registry import is_valid_id, locate_installed, read_registry
+
+
+def _find_pythonw() -> str:
+    if os.name == "nt":
+        for name in ("pythonw", "python"):
+            p = shutil.which(name)
+            if p:
+                return p
+        local_app = os.environ.get("LOCALAPPDATA") or ""
+        if local_app:
+            for pat in ("Python3*\\pythonw.exe", "Python3*\\python.exe"):
+                hits = sorted(glob.glob(os.path.join(local_app, "Programs", "Python", pat)), reverse=True)
+                if hits:
+                    return hits[0]
+    return shutil.which("python3") or shutil.which("python") or sys.executable
+
+
+def probe_module_running(port: int, expected_server: str = "", timeout: float = 0.45) -> dict:
+    """探测单个独立模块是否已在本地端口运行。"""
+    if not port or port <= 0:
+        return {"running": False, "port": 0}
+    for p in range(port, port + 3):
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{p}/api/status", timeout=timeout) as resp:
+                if resp.status != 200:
+                    continue
+                info = json.loads(resp.read().decode("utf-8"))
+            srv = str(info.get("server") or "")
+            if expected_server and srv and expected_server not in srv:
+                continue
+            return {"running": True, "port": p, "info": info}
+        except Exception:
+            continue
+    return {"running": False, "port": 0}
+
+
+def probe_all_running(app_dir: str | None = None) -> dict[str, dict]:
+    """并发探测注册表中所有带端口的模块运行状态。"""
+    root = os.path.abspath(app_dir or get_app_dir())
+    reg = read_registry(root)
+    targets = []
+    for item in reg:
+        port = int(item.get("port") or 0)
+        if port > 0:
+            targets.append((item["id"], port, str(item.get("serverName") or "")))
+    out: dict[str, dict] = {}
+    if not targets:
+        return out
+    with ThreadPoolExecutor(max_workers=min(6, len(targets))) as pool:
+        futs = {pool.submit(probe_module_running, port, srv): mid for mid, port, srv in targets}
+        for fut in as_completed(futs):
+            mid = futs[fut]
+            try:
+                out[mid] = fut.result()
+            except Exception:
+                out[mid] = {"running": False, "port": 0}
+    return out
+
+
+def launch_module(mod_id: str, payload: dict | None = None, app_dir: str | None = None) -> dict:
+    """启动独立模块；若已在线则优先通过 /api/push 或 /api/focus 前置窗口。"""
+    if not is_valid_id(mod_id):
+        raise ValueError(f"非法模块 ID：{mod_id}")
+    root = os.path.abspath(app_dir or get_app_dir())
+    reg_item = next((m for m in read_registry(root) if m["id"] == mod_id), {})
+    mod_dir, mf, _ = locate_installed(mod_id, reg_item, root)
+    if not mod_dir or mf is None:
+        raise FileNotFoundError(f"模块 {mod_id} 尚未安装")
+
+    base_port = int(mf.get("port") or reg_item.get("port") or 0)
+    expected_server = str(reg_item.get("serverName") or mf.get("launcher") or "")
+
+    # 1. 若进程已在运行，尝试前置窗口
+    if base_port > 0:
+        status = probe_module_running(base_port, expected_server)
+        if status.get("running"):
+            p = status["port"]
+            body = json.dumps(payload or {}, ensure_ascii=False).encode("utf-8")
+            for endpoint in ("/api/push", "/api/focus"):
+                try:
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{p}{endpoint}",
+                        data=body,
+                        method="POST",
+                        headers={
+                            "Content-Type": "application/json",
+                            "Origin": f"http://127.0.0.1:{p}",
+                            "X-SR-Request": "1",
+                        },
+                    )
+                    with urllib.request.urlopen(req, timeout=1.2) as r:
+                        if r.status == 200:
+                            return {"ok": True, "id": mod_id, "mode": "focused", "port": p}
+                except Exception:
+                    continue
+            return {"ok": True, "id": mod_id, "mode": "already-running", "port": p}
+
+    # 2. 按顺序寻找启动入口：EXE -> exeAliases -> launcher Python 脚本
+    exe_names = []
+    for cand_name in [mf.get("exe"), reg_item.get("defaultExe"), *(reg_item.get("exeAliases") or [])]:
+        if isinstance(cand_name, str) and cand_name.strip() and cand_name.strip() not in exe_names:
+            exe_names.append(cand_name.strip())
+
+    cmd = None
+    is_bat = False
+    for name in exe_names:
+        cand = os.path.join(mod_dir, name)
+        if os.path.isfile(cand):
+            if cand.lower().endswith(".bat"):
+                cmd = ["cmd.exe", "/c", cand]
+                is_bat = True
+            else:
+                cmd = [cand]
+            break
+
+    if cmd is None:
+        launcher_name = str(mf.get("launcher") or reg_item.get("defaultLauncher") or "").strip()
+        if launcher_name:
+            script_path = os.path.join(mod_dir, launcher_name)
+            if os.path.isfile(script_path):
+                py = sys.executable if (not getattr(sys, "frozen", False)) else _find_pythonw()
+                if os.name == "nt" and py.lower().endswith("python.exe") and reg_item.get("type") != "cli-tool":
+                    pyw = py[:-10] + "pythonw.exe"
+                    if os.path.isfile(pyw):
+                        py = pyw
+                cmd = [py, script_path]
+
+    if not cmd:
+        raise FileNotFoundError(f"模块 {mod_id} 缺少可执行入口或启动脚本")
+
+    env = os.environ.copy()
+    _, core_data_dir = find_core_data_dir(root)
+    if core_data_dir and not env.get("STARRAIL_DATA_DIR"):
+        env["STARRAIL_DATA_DIR"] = core_data_dir
+
+    kw: dict = {"cwd": mod_dir, "env": env}
+    if os.name == "nt":
+        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        if is_bat or reg_item.get("type") == "cli-tool":
+            flags |= getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+        kw["creationflags"] = flags
+
+    subprocess.Popen(cmd, **kw)
+    return {"ok": True, "id": mod_id, "mode": "launched"}

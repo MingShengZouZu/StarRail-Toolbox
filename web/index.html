@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>星穹统一工具箱 - StarRail-Toolbox</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 自定义无边框标题栏 -->
+    <header class="titlebar pywebview-drag-region">
+      <div class="tb-brand">
+        <span class="tb-star">✦</span>
+        <span class="tb-title">StarRail-Toolbox</span>
+        <span class="tb-ver" id="tb-version">v0.1.0</span>
+      </div>
+
+      <div class="tb-pills">
+        <button class="pill" id="pill-datahub" title="查看共享底库状态">
+          <span class="dot" id="dot-datahub"></span>
+          <span id="txt-datahub">底库检测中…</span>
+        </button>
+        <button class="pill" id="pill-mirror" title="查看镜像测速与加速源">
+          <span class="dot dot-accent" id="dot-mirror"></span>
+          <span id="txt-mirror">镜像测速中…</span>
+        </button>
+      </div>
+
+      <div class="tb-actions">
+        <button class="icon-btn" id="btn-check-updates" title="检查全部模块更新">⟳</button>
+        <button class="icon-btn" id="btn-open-hub" title="打开平级生态目录">📁</button>
+        <div class="win-controls">
+          <button class="win-btn" id="win-min" title="最小化">─</button>
+          <button class="win-btn" id="win-max" title="最大化/还原">□</button>
+          <button class="win-btn win-close" id="win-close" title="关闭">✕</button>
+        </div>
+      </div>
+    </header>
+
+    <div class="app-body">
+      <!-- 左侧导航栏 -->
+      <aside class="sidebar">
+        <nav class="nav-list">
+          <button class="nav-item active" data-view="modules">
+            <span class="nav-ico">✦</span>
+            <span>模块中心</span>
+            <span class="nav-badge" id="badge-modules">0</span>
+          </button>
+          <button class="nav-item" data-view="tasks">
+            <span class="nav-ico">↓</span>
+            <span>下载任务</span>
+            <span class="nav-badge" id="badge-tasks" hidden>0</span>
+          </button>
+          <button class="nav-item" data-view="datahub">
+            <span class="nav-ico">◈</span>
+            <span>共享底库</span>
+          </button>
+          <button class="nav-item" data-view="mirrors">
+            <span class="nav-ico">⚡</span>
+            <span>镜像与设置</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-foot">
+          <div class="foot-label">微内核生态</div>
+          <div class="foot-sub">独立仓库 · 平级共存 · 共享底库</div>
+        </div>
+      </aside>
+
+      <!-- 主内容区 -->
+      <main class="content">
+        <!-- 视图 1：模块中心 -->
+        <section class="view active" id="view-modules">
+          <div class="view-head">
+            <div>
+              <h1>模块中心</h1>
+              <p class="view-desc">统一发现、安装、更新与启动平级独立工具模块；含 <code>.git</code> 的本地源码仓库自动开启防误删保护。</p>
+            </div>
+            <div class="head-actions">
+              <button class="btn btn-secondary" id="btn-refresh-modules">刷新状态</button>
+              <button class="btn btn-primary" id="btn-check-all">检查更新</button>
+            </div>
+          </div>
+
+          <div class="filter-bar" id="filter-bar">
+            <button class="chip active" data-filter="all">全部 <span id="cnt-all">0</span></button>
+            <button class="chip" data-filter="installed">已安装 <span id="cnt-installed">0</span></button>
+            <button class="chip" data-filter="updatable">可更新 <span id="cnt-updatable">0</span></button>
+            <button class="chip" data-filter="available">未安装 <span id="cnt-available">0</span></button>
+          </div>
+
+          <div class="module-grid" id="module-grid"></div>
+        </section>
+
+        <!-- 视图 2：下载任务 -->
+        <section class="view" id="view-tasks">
+          <div class="view-head">
+            <div>
+              <h1>下载与安装任务</h1>
+              <p class="view-desc">支持多源测速优选、Range 断点续传、失败自动切源与 SHA256 完整性校验。</p>
+            </div>
+          </div>
+          <div class="task-list" id="task-list"></div>
+        </section>
+
+        <!-- 视图 3：共享底库 -->
+        <section class="view" id="view-datahub">
+          <div class="view-head">
+            <div>
+              <h1>共享底库与库存联动</h1>
+              <p class="view-desc">全机仅维护一份游戏数据与背包库存，供图鉴、养成计算器与 OCR 模块共同读写。</p>
+            </div>
+            <div class="head-actions">
+              <button class="btn btn-secondary" id="btn-refresh-datahub">重新诊断</button>
+              <button class="btn btn-primary" id="btn-open-datadir">打开底库目录</button>
+            </div>
+          </div>
+          <div class="datahub-panel" id="datahub-panel"></div>
+        </section>
+
+        <!-- 视图 4：镜像与设置 -->
+        <section class="view" id="view-mirrors">
+          <div class="view-head">
+            <div>
+              <h1>多源镜像与测速设置</h1>
+              <p class="view-desc">并发测速自动挑选最快国内镜像源，下载失败时自动顺延至备用镜像与 GitHub 直连兜底。</p>
+            </div>
+            <div class="head-actions">
+              <button class="btn btn-secondary" id="btn-refresh-mirror-cfg">更新镜像表</button>
+              <button class="btn btn-primary" id="btn-probe-mirrors">并发测速</button>
+            </div>
+          </div>
+
+          <div class="mirror-mode-card">
+            <div>
+              <div class="card-title">下载路由策略</div>
+              <div class="card-sub" id="mirror-strategy-desc">自动选优：优先选择最近测速延迟最低的可用镜像源。</div>
+            </div>
+            <button class="btn btn-secondary" id="btn-mirror-auto">恢复自动选优</button>
+          </div>
+
+          <div class="mirror-table-wrap">
+            <table class="mirror-table">
+              <thead>
+                <tr>
+                  <th>镜像源</th>
+                  <th>类型</th>
+                  <th>状态 / 延迟</th>
+                  <th>优先级</th>
+                  <th class="r">操作</th>
+                </tr>
+              </thead>
+              <tbody id="mirror-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- 底部状态栏 -->
+    <footer class="statusbar">
+      <span id="status-root">生态根目录：加载中…</span>
+      <span id="status-msg">就绪</span>
+    </footer>
+  </div>
+
+  <!-- Toast 通知 -->
+  <div class="toast-wrap" id="toast-wrap"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

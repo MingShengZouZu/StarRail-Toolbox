@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  test-and-build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest pyinstaller
+
+      - name: Syntax check
+        run: |
+          python -m py_compile toolbox_app.py core/paths.py core/registry.py core/mirrors.py core/downloader.py core/installer.py core/launcher.py core/datahub.py scripts/build_exe.py
+
+      - name: Run unit tests
+        run: pytest -v
+
+      - name: Build single-file executable
+        run: python scripts/build_exe.py
+
+      - name: Verify artifact exists
+        run: |
+          if (!(Test-Path "dist\StarRail-Toolbox.exe")) { throw "Missing dist\StarRail-Toolbox.exe" }
+          Get-Item "dist\StarRail-Toolbox.exe" | Select-Object Name, Length
