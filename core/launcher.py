@@ -9,10 +9,12 @@ import os
 import shutil
 import subprocess
 import sys
+import urllib.parse
 import urllib.request
 
 from core.paths import find_core_data_dir, get_app_dir
 from core.registry import is_valid_id, locate_installed, read_registry
+from core.services import is_pid_alive, read_services
 
 
 def _find_pythonw() -> str:
@@ -30,8 +32,23 @@ def _find_pythonw() -> str:
     return shutil.which("python3") or shutil.which("python") or sys.executable
 
 
-def probe_module_running(port: int, expected_server: str = "", timeout: float = 0.45) -> dict:
-    """探测单个独立模块是否已在本地端口运行。"""
+def probe_module_running(port: int, expected_server: str = "", timeout: float = 0.45, mod_id: str = "") -> dict:
+    """探测单个独立模块是否已在本地运行（优先查 <dataRoot>/services.json，再回退端口扫描）。"""
+    if mod_id:
+        svc = read_services().get(mod_id)
+        if isinstance(svc, dict):
+            pid = int(svc.get("pid") or 0)
+            url = str(svc.get("url") or "").rstrip("/")
+            if url and (not pid or is_pid_alive(pid)):
+                try:
+                    with urllib.request.urlopen(f"{url}/api/status", timeout=timeout) as resp:
+                        if resp.status == 200:
+                            info = json.loads(resp.read().decode("utf-8"))
+                            parsed = urllib.parse.urlsplit(url)
+                            return {"running": True, "port": int(parsed.port or port or 0), "url": url, "info": info}
+                except Exception:
+                    pass
+
     if not port or port <= 0:
         return {"running": False, "port": 0}
     for p in range(port, port + 3):
@@ -62,7 +79,7 @@ def probe_all_running(app_dir: str | None = None) -> dict[str, dict]:
     if not targets:
         return out
     with ThreadPoolExecutor(max_workers=min(6, len(targets))) as pool:
-        futs = {pool.submit(probe_module_running, port, srv): mid for mid, port, srv in targets}
+        futs = {pool.submit(probe_module_running, port, srv, 0.45, mid): mid for mid, port, srv in targets}
         for fut in as_completed(futs):
             mid = futs[fut]
             try:

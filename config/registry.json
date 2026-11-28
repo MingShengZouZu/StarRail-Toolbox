@@ -1,6 +1,6 @@
 {
   "schema": "starrail-toolbox-registry-v2",
-  "updatedAt": "2026-11-28T00:00:00Z",
+  "updatedAt": "2026-11-28T08:00:00Z",
   "remoteUrl": "https://raw.githubusercontent.com/MingShengZouZu/StarRail-Toolbox/main/config/registry.json",
   "modules": [
     {
@@ -10,18 +10,19 @@
       "name": "崩铁图鉴与数据底库",
       "category": "app",
       "repo": "MingShengZouZu/StarRail-MagicData",
-      "description": "游戏数据底库与离线视觉图鉴：全角色、光锥、遗器与材料检索，并向生态内其他工具共享底库与图标。",
+      "description": "权威离线数据中枢与视觉图鉴：全角色、光锥、遗器与材料检索，并向生态内其他工具共享底库与图标。",
       "type": "standalone-app",
       "port": 8731,
-      "serverName": "desktop_app.py",
+      "serverName": "desktop.py",
       "defaultExe": "StarRail-MagicData.exe",
       "exeAliases": ["StarRail MagicData.exe"],
-      "defaultLauncher": "scripts/desktop_app.py",
-      "detectFiles": ["web/data.json", "scripts/desktop_app.py"],
+      "defaultLauncher": "scripts/desktop.py",
+      "detectFiles": ["web/data.json", "scripts/desktop.py"],
       "provides": ["core-data"],
       "requires": [],
       "optional": ["inventory.scan"],
-      "assetPattern": "StarRail-MagicData-*.zip",
+      "assetPattern": "StarRailData-*-release.zip",
+      "patchPattern": "StarRailData-*-app-patch.zip",
       "checksumPattern": "*.sha256",
       "maxSizeMB": 300
     },
@@ -43,9 +44,10 @@
       "provides": [],
       "requires": ["core-data"],
       "optional": ["inventory.scan", "stamina.scan"],
-      "assetPattern": "StarRail-Calc-*.zip",
+      "assetPattern": "StarRail-Calc-*-release.zip",
+      "patchPattern": "StarRail-Calc-*-app-patch.zip",
       "checksumPattern": "*.sha256",
-      "maxSizeMB": 80
+      "maxSizeMB": 120
     },
     {
       "id": "ocr",
@@ -65,7 +67,8 @@
       "provides": ["inventory.scan", "stamina.scan"],
       "requires": [],
       "optional": ["core-data"],
-      "assetPattern": "StarRailOCR-*.zip",
+      "assetPattern": "StarRailOCR-*-release.zip",
+      "patchPattern": "StarRailOCR-*-app-patch.zip",
       "checksumPattern": "*.sha256",
       "maxSizeMB": 500
     },
@@ -84,7 +87,8 @@
       "optional": [],
       "status": "planned",
       "detectFiles": ["manifest.json"],
-      "assetPattern": "StarRail-DataHub-*.zip",
+      "assetPattern": "StarRail-DataHub-*-release.zip",
+      "patchPattern": "StarRail-DataHub-*-app-patch.zip",
       "checksumPattern": "*.sha256",
       "maxSizeMB": 500
     }

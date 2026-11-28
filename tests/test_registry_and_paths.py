@@ -29,6 +29,7 @@ def test_semver_compare():
 def test_sibling_and_alias_detection(tmp_path, monkeypatch):
     monkeypatch.delenv("STARRAIL_MODULES_DIR", raising=False)
     monkeypatch.delenv("STARRAIL_DATA_DIR", raising=False)
+    monkeypatch.setenv("STARRAIL_HUB_HOME", str(tmp_path / "isolated_hub"))
     hub, tb = _setup_sandbox(tmp_path)
 
     # 1. 创建带空格别名的 MagicData（含 .git 与 web/data.json）

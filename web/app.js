@@ -250,8 +250,18 @@
 
     $("#datahub-panel").innerHTML = `
       <div class="info-card">
+        <div class="card-title">生态统一数据目录（bootstrap.json）</div>
+        <div class="card-sub">遵循 <code>ECOSYSTEM-SPEC v1.0</code>：C 盘仅保留 ~100B 门牌号指针 <code>bootstrap.json</code>，数据、存档、缓存与日志全部落盘至自选 <code>&lt;dataRoot&gt;</code>。</div>
+        <div class="kv-list">
+          <div class="kv-row"><span>当前 dataRoot</span><span>${esc(d.dataRoot || "—")}</span></div>
+          <div class="kv-row"><span>生效来源</span><span><code>${esc(d.dataRootSource || "fallback")}</code>${d.bootstrapConfigured ? "（已配置 bootstrap.json）" : "（尚未自定义，建议选择非 C 盘目录）"}</span></div>
+          <div class="kv-row"><span>门牌号文件</span><span>${esc(d.bootstrapPath || "—")}</span></div>
+        </div>
+      </div>
+
+      <div class="info-card">
         <div class="card-title">核心游戏数据底库（core-data）</div>
-        <div class="card-sub">按 <code>STARRAIL_DATA_DIR</code> → 平级 <code>StarRail-DataHub</code> / <code>StarRail-MagicData/web</code> → <code>%LOCALAPPDATA%\\StarRailHub\\data</code> 自动探测。</div>
+        <div class="card-sub">按 <code>STARRAIL_DATA_DIR</code> → <code>&lt;dataRoot&gt;/data</code> → 平级 <code>StarRail-MagicData/web</code> 自动探测。</div>
         <div class="stat-grid">
           <div class="stat-box"><div class="stat-num">${st.characters || 0}</div><div class="stat-lbl">角色</div></div>
           <div class="stat-box"><div class="stat-num">${st.lightCones || 0}</div><div class="stat-lbl">光锥</div></div>
@@ -262,17 +272,16 @@
           <div class="kv-row"><span>状态</span><span style="color:${d.ready ? "var(--ok)" : "var(--warn)"}">${d.ready ? "已就绪" : "未检测到数据底库（请安装 MagicData 或 DataHub）"}</span></div>
           <div class="kv-row"><span>生效路径</span><span>${esc(d.dataDir || "未找到")}</span></div>
           <div class="kv-row"><span>底库更新时间</span><span>${esc(st.updatedAt || "—")}</span></div>
-          <div class="kv-row"><span>STARRAIL_DATA_DIR</span><span>${esc(d.envDataDir || "未设置（自动平级探测）")}</span></div>
         </div>
       </div>
 
       <div class="info-card">
-        <div class="card-title">共享背包与开拓力（inventory.json）</div>
+        <div class="card-title">共享背包与开拓力（user/inventory.json）</div>
         <div class="card-sub">供 <code>StarRailOCR</code> 写入，并由 <code>StarRail-Calc</code> 与 <code>StarRail-MagicData</code> 实时读取。</div>
         <div class="kv-list">
-          <div class="kv-row"><span>文件状态</span><span style="color:${inv.exists ? "var(--ok)" : "var(--dim)"}">${inv.exists ? "已同步" : "尚未生成（运行 StarRailOCR 后自动创建）"}</span></div>
+          <div class="kv-row"><span>文件状态</span><span style="color:${inv.exists ? "var(--ok)" : "var(--dim)"}">${inv.exists ? `已同步 (rev ${inv.rev || 0})` : "尚未生成（运行 StarRailOCR 后自动创建）"}</span></div>
           <div class="kv-row"><span>已记录材料种数</span><span>${inv.itemCount || 0}</span></div>
-          <div class="kv-row"><span>当前开拓力</span><span>${inv.stamina !== null && inv.stamina !== undefined ? esc(inv.stamina) : "—"}</span></div>
+          <div class="kv-row"><span>当前开拓力</span><span>${esc(inv.staminaText || "—")}</span></div>
           <div class="kv-row"><span>最后同步</span><span>${esc(inv.updatedAt || "—")}</span></div>
           <div class="kv-row"><span>文件路径</span><span>${esc(inv.path || "—")}</span></div>
         </div>
@@ -400,8 +409,24 @@
       await api("/api/open-dir", { method: "POST", body: { path: state.hubParentDir } }).catch((e) => toast(e.message, "err"));
     });
     $("#btn-open-datadir").addEventListener("click", async () => {
-      const p = state.datahub?.dataDir || state.datahub?.sharedRootDir || state.hubParentDir;
+      const p = state.datahub?.dataDir || state.datahub?.dataRoot || state.hubParentDir;
       await api("/api/open-dir", { method: "POST", body: { path: p } }).catch((e) => toast(e.message, "err"));
+    });
+    $("#btn-set-dataroot").addEventListener("click", async () => {
+      let folder = "";
+      if (window.pywebview?.api?.pick_folder) {
+        folder = await window.pywebview.api.pick_folder();
+      } else {
+        folder = window.prompt("请输入生态共享数据目录路径（建议非 C 盘，如 D:\\StarRailHubData）：", state.datahub?.dataRoot || "") || "";
+      }
+      if (!folder) return;
+      try {
+        state.datahub = await api("/api/datahub/set-root", { method: "POST", body: { dataRoot: folder } });
+        renderDatahub();
+        toast("已更新 bootstrap.json 共享数据目录", "ok");
+      } catch (e) {
+        toast(e.message, "err");
+      }
     });
 
     const doCheckUpdates = async () => {

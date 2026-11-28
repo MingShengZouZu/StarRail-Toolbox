@@ -6,8 +6,10 @@ __pycache__/
 venv/
 build/
 dist/
+_internal/
 *.spec
 *.exe
+*.exe.config
 *.log
 .cache/
 *.part

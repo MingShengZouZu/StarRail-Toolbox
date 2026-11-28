@@ -36,9 +36,12 @@ from core.mirrors import MirrorManager
 from core.paths import (
     get_app_dir,
     get_hub_parent_dir,
+    get_local_hub_dir,
     get_resource_dir,
     get_webview_profile_dir,
+    write_bootstrap,
 )
+from core.services import register_service, unregister_service
 from core.registry import (
     fetch_latest_release,
     is_valid_id,
@@ -204,6 +207,32 @@ def _find_python_with_webview() -> str:
         except Exception:
             continue
     return ""
+
+
+def _ensure_ascii_pythonnet_runtime():
+    """中文路径兼容（ECOSYSTEM-SPEC §3.2）：将 pythonnet/runtime 镜像至纯 ASCII 路径。"""
+    if os.name != "nt":
+        return
+    res_dir = get_resource_dir()
+    try:
+        res_dir.encode("ascii")
+        return
+    except UnicodeEncodeError:
+        pass
+    src = os.path.join(res_dir, "pythonnet", "runtime")
+    if not os.path.isdir(src):
+        return
+    dst = os.path.join(get_local_hub_dir(), "pythonnet_rt")
+    try:
+        os.makedirs(dst, exist_ok=True)
+        for name in os.listdir(src):
+            sp = os.path.join(src, name)
+            dp = os.path.join(dst, name)
+            if os.path.isfile(sp) and (not os.path.isfile(dp) or os.path.getsize(sp) != os.path.getsize(dp)):
+                shutil.copy2(sp, dp)
+        os.environ.setdefault("PYTHONNET_RUNTIME_DIR", dst)
+    except Exception:
+        pass
 
 
 def _notify_error(title: str, message: str):
@@ -448,6 +477,12 @@ def create_http_server(port: int, state: ToolboxState, web_dir: str):
                     self._send_json(200, {"ok": True, **info, **state.mirrors.get_status()})
                     return
 
+                if path == "/api/datahub/set-root":
+                    new_root = str(body.get("dataRoot") or "").strip()
+                    bs = write_bootstrap(new_root)
+                    self._send_json(200, {"ok": True, "bootstrap": bs, **get_datahub_status(state.app_dir)})
+                    return
+
                 if path == "/api/open-dir":
                     target = str(body.get("path") or "").strip() or get_hub_parent_dir(state.app_dir)
                     ok = _open_folder_in_explorer(target)
@@ -515,6 +550,8 @@ def main(argv=None) -> int:
     if not args.smoke_test and _try_focus_running_instance(args.port):
         return 0
 
+    _ensure_ascii_pythonnet_runtime()
+
     try:
         import webview
     except ImportError:
@@ -546,6 +583,7 @@ def main(argv=None) -> int:
         return 1
 
     threading.Thread(target=httpd.serve_forever, name="sr-toolbox-http", daemon=True).start()
+    register_service("toolbox", f"http://127.0.0.1:{actual_port}", version=str(state.manifest.get("version") or "0.1.0"))
     # 启动后后台异步做一次镜像测速，不阻塞首屏渲染
     if not args.smoke_test:
         threading.Thread(target=state.mirrors.probe_all, kwargs={"force": False}, daemon=True).start()
@@ -584,6 +622,18 @@ def main(argv=None) -> int:
                     allow_multiple=False,
                     file_types=("模块压缩包 (*.zip)", "所有文件 (*.*)"),
                 )
+                if res and len(res) > 0:
+                    return str(res[0])
+            except Exception:
+                pass
+            return ""
+
+        def pick_folder(self):
+            w = state.win_ref[0]
+            if w is None:
+                return ""
+            try:
+                res = w.create_file_dialog(webview.FOLDER_DIALOG)
                 if res and len(res) > 0:
                     return str(res[0])
             except Exception:
@@ -649,6 +699,7 @@ def main(argv=None) -> int:
         else:
             webview.start(**start_kw)
     finally:
+        unregister_service("toolbox")
         try:
             httpd.shutdown()
             httpd.server_close()

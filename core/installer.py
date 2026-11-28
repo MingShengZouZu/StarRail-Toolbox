@@ -201,6 +201,80 @@ def install_from_zip(
     }
 
 
+def apply_patch_zip(
+    mod_id: str,
+    zip_path: str,
+    app_dir: str | None = None,
+    max_mb: int = DEFAULT_MAX_ZIP_MB,
+) -> dict:
+    """将轻量增量补丁包（*-app-patch.zip）覆盖写入已安装模块目录，绝不删除运行时与本地数据。"""
+    if not is_valid_id(mod_id):
+        raise ValueError(f"非法模块 ID：{mod_id}")
+    if not os.path.isfile(zip_path):
+        raise FileNotFoundError("补丁包文件不存在")
+    if os.path.getsize(zip_path) > max(1, int(max_mb)) * 1024 * 1024:
+        raise ValueError(f"补丁包体积超过上限（{max_mb} MB）")
+
+    root = os.path.abspath(app_dir or get_app_dir())
+    target, _, _ = locate_installed(mod_id, app_dir=root)
+    if not target or not os.path.isdir(target):
+        raise FileNotFoundError(f"模块 {mod_id} 尚未安装，无法应用增量补丁")
+    if is_dev_git_dir(target):
+        raise RuntimeError(f"检测到开发源码仓库（含 .git）：{target}，已阻止补丁覆盖")
+
+    target_abs = os.path.abspath(target)
+    updated = 0
+    version = ""
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        prefix, mf = _find_manifest_in_zip(zf)
+        if mf is None:
+            prefix = _detect_single_top_prefix(zf)
+        else:
+            mf_id = str(mf.get("id") or "").strip()
+            if mf_id and mf_id != mod_id:
+                raise ValueError(f"模块 ID 不匹配：期望 {mod_id}，补丁包声明为 {mf_id}")
+            version = str(mf.get("version") or "")
+
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            norm = info.filename.replace("\\", "/").lstrip("/")
+            if prefix:
+                if not norm.startswith(prefix):
+                    continue
+                rel = norm[len(prefix):]
+            else:
+                rel = norm
+            rel = rel.lstrip("/")
+            parts = [p for p in rel.split("/") if p]
+            if not parts or ".." in parts or any(p == ".git" for p in parts):
+                continue
+            # 保护用户数据与缓存子目录不被补丁覆写
+            if parts[0].lower() in ("data", "user", "cache", "logs"):
+                continue
+            dest = os.path.abspath(os.path.join(target_abs, *parts))
+            if os.path.commonpath([target_abs, dest]) != target_abs:
+                continue
+            os.makedirs(os.path.dirname(dest), exist_ok=True)
+            tmp_dest = dest + ".patch.tmp"
+            with zf.open(info, "r") as src, open(tmp_dest, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+            os.replace(tmp_dest, dest)
+            updated += 1
+
+    if updated == 0:
+        raise ValueError("补丁包中未包含可更新的文件")
+    return {
+        "ok": True,
+        "id": mod_id,
+        "version": version,
+        "targetDir": target_abs,
+        "files": updated,
+        "patchApplied": True,
+        "installedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+
+
 def install_from_github(
     mod_id: str,
     mirror_mgr: MirrorManager,
@@ -208,7 +282,7 @@ def install_from_github(
     cancel_event=None,
     progress_cb=None,
 ) -> dict:
-    """从 GitHub Release 多源测速下载、断点续传、SHA256 校验并原子安装模块。"""
+    """从 GitHub Release 多源测速下载、断点续传、SHA256 校验并原子安装/增量更新模块。"""
     def emit(**kw):
         if progress_cb:
             try:
@@ -236,10 +310,13 @@ def install_from_github(
     if not rel:
         raise RuntimeError(f"仓库 {repo} 暂无可用的正式 Release 或无法访问 GitHub API")
 
+    already_installed = bool(existing_dir and os.path.isdir(existing_dir))
     asset = pick_release_assets(
         rel,
         asset_pattern=str(reg_item.get("assetPattern") or ""),
         checksum_pattern=str(reg_item.get("checksumPattern") or "*.sha256"),
+        patch_pattern=str(reg_item.get("patchPattern") or ""),
+        prefer_patch=already_installed,
     )
     if not asset["url"]:
         raise RuntimeError("Release 中未找到可用的 .zip 模块包")
@@ -275,8 +352,12 @@ def install_from_github(
         ),
     )
 
-    emit(stage="extract", stageLabel="正在原子解压并校验模块…", speedBps=0)
-    res = install_from_zip(mod_id, dl_res["path"], app_dir=root, max_mb=max_mb)
+    if asset.get("isPatch") and already_installed:
+        emit(stage="extract", stageLabel="正在应用轻量增量补丁…", speedBps=0)
+        res = apply_patch_zip(mod_id, dl_res["path"], app_dir=root, max_mb=max_mb)
+    else:
+        emit(stage="extract", stageLabel="正在原子解压并校验模块…", speedBps=0)
+        res = install_from_zip(mod_id, dl_res["path"], app_dir=root, max_mb=max_mb)
     res["asset"] = asset["name"]
     res["tag"] = asset["tag"]
     res["mirror"] = dl_res["mirror"]

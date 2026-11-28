@@ -25,15 +25,16 @@ jobs:
 
       - name: Syntax check
         run: |
-          python -m py_compile scripts/toolbox_app.py core/paths.py core/registry.py core/mirrors.py core/downloader.py core/installer.py core/launcher.py core/datahub.py scripts/build_exe.py scripts/make_icon.py
+          python -m py_compile scripts/toolbox_app.py core/paths.py core/registry.py core/mirrors.py core/downloader.py core/installer.py core/launcher.py core/datahub.py core/services.py scripts/build_exe.py scripts/make_icon.py
 
       - name: Run unit tests
         run: pytest -v
 
-      - name: Build single-file executable
-        run: python scripts/build_exe.py
+      - name: Build onedir executable and release zips
+        run: python scripts/build_exe.py --release-zips
 
-      - name: Verify artifact exists
+      - name: Verify artifacts exist
         run: |
-          if (!(Test-Path "dist\StarRail-Toolbox.exe")) { throw "Missing dist\StarRail-Toolbox.exe" }
-          Get-Item "dist\StarRail-Toolbox.exe" | Select-Object Name, Length
+          if (!(Test-Path "dist\StarRail-Toolbox\StarRail-Toolbox.exe")) { throw "Missing dist\StarRail-Toolbox\StarRail-Toolbox.exe" }
+          if (!(Test-Path "dist\StarRail-Toolbox\StarRail-Toolbox.exe.config")) { throw "Missing StarRail-Toolbox.exe.config" }
+          Get-ChildItem "dist\*.zip" | Select-Object Name, Length

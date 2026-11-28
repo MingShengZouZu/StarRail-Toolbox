@@ -36,14 +36,39 @@ def verify_sha256(file_path: str, expected_hex: str) -> bool:
     return compute_sha256(file_path) == exp
 
 
-def pick_release_assets(rel: dict, asset_pattern: str = "", checksum_pattern: str = "*.sha256") -> dict:
-    """从 GitHub Release 中挑选模块包与可选的 SHA256 校验文件。"""
+def pick_release_assets(
+    rel: dict,
+    asset_pattern: str = "",
+    checksum_pattern: str = "*.sha256",
+    patch_pattern: str = "",
+    prefer_patch: bool = False,
+) -> dict:
+    """从 GitHub Release 中挑选模块包与可选的 SHA256 校验文件（支持双包策略：完整包 / 增量补丁包）。"""
     assets = rel.get("assets") or []
-    dl_url, asset_name, expected_size = "", "", 0
-    if asset_pattern:
+    dl_url, asset_name, expected_size, is_patch = "", "", 0, False
+
+    if prefer_patch and patch_pattern:
+        for a in assets:
+            nm = a.get("name") or ""
+            if fnmatch.fnmatch(nm.lower(), patch_pattern.lower()):
+                dl_url = a.get("browser_download_url") or ""
+                asset_name = nm
+                expected_size = int(a.get("size") or 0)
+                is_patch = True
+                break
+
+    if not dl_url and asset_pattern:
         for a in assets:
             nm = a.get("name") or ""
             if fnmatch.fnmatch(nm.lower(), asset_pattern.lower()):
+                dl_url = a.get("browser_download_url") or ""
+                asset_name = nm
+                expected_size = int(a.get("size") or 0)
+                break
+    if not dl_url:
+        for a in assets:
+            nm = a.get("name") or ""
+            if nm.lower().endswith(".zip") and "-app-patch" not in nm.lower():
                 dl_url = a.get("browser_download_url") or ""
                 asset_name = nm
                 expected_size = int(a.get("size") or 0)
@@ -74,6 +99,7 @@ def pick_release_assets(rel: dict, asset_pattern: str = "", checksum_pattern: st
         "url": dl_url,
         "name": asset_name,
         "size": expected_size,
+        "isPatch": is_patch,
         "checksumUrl": checksum_url,
         "tag": str(rel.get("tag_name") or ""),
     }
