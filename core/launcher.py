@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """统一启动器与跨进程在线状态探测模块（/api/status 探活 + /api/push 窗口前置）。"""
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import ctypes
 import glob
 import json
 import os
@@ -154,5 +155,15 @@ def launch_module(mod_id: str, payload: dict | None = None, app_dir: str | None 
             flags |= getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
         kw["creationflags"] = flags
 
-    subprocess.Popen(cmd, **kw)
+    try:
+        subprocess.Popen(cmd, **kw)
+    except OSError as e:
+        # Windows 下非管理员进程启动带 --uac-admin manifest 的 EXE 会触发 WinError 740
+        if os.name == "nt" and getattr(e, "winerror", None) == 740:
+            params = subprocess.list2cmdline(cmd[1:]) if len(cmd) > 1 else ""
+            ret = ctypes.windll.shell32.ShellExecuteW(None, "runas", cmd[0], params, mod_dir, 1)
+            if int(ret) <= 32:
+                raise PermissionError(f"提权启动失败（ShellExecuteW 返回码 {ret}），请在 UAC 弹窗中允许运行")
+            return {"ok": True, "id": mod_id, "mode": "launched-elevated"}
+        raise
     return {"ok": True, "id": mod_id, "mode": "launched"}

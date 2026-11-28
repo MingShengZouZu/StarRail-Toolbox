@@ -206,6 +206,12 @@ def _notify_error(title: str, message: str):
             print(f"[{title}] {message}", file=sys.stderr, flush=True)
     except Exception:
         pass
+    if os.name == "nt":
+        try:
+            ctypes.windll.user32.MessageBoxW(None, str(message), str(title), 0x10)
+            return
+        except Exception:
+            pass
     try:
         import tkinter as tk
         from tkinter import messagebox
