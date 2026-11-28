@@ -10,8 +10,10 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import ctypes
+import glob
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -150,6 +152,52 @@ def _open_folder_in_explorer(path: str) -> bool:
         return True
     except Exception:
         return False
+
+
+def _find_python_with_webview() -> str:
+    """在多版本 Python 环境下，自动扫描本机已安装 pywebview 的解释器。"""
+    cands: list[str] = []
+    cur = os.path.normcase(os.path.abspath(sys.executable))
+    if os.name == "nt":
+        for name in ("pythonw", "python"):
+            p = shutil.which(name)
+            if p:
+                cands.append(p)
+        local_app = os.environ.get("LOCALAPPDATA") or ""
+        if local_app:
+            for pat in ("Python3*\\pythonw.exe", "Python3*\\python.exe"):
+                cands.extend(sorted(glob.glob(os.path.join(local_app, "Programs", "Python", pat)), reverse=True))
+    else:
+        for name in ("python3", "python"):
+            p = shutil.which(name)
+            if p:
+                cands.append(p)
+
+    seen = {cur}
+    for cand in cands:
+        ap = os.path.abspath(cand)
+        nc = os.path.normcase(ap)
+        if nc in seen or not os.path.isfile(ap):
+            continue
+        seen.add(nc)
+        # 优先检测对应目录的 python.exe（避免 pythonw 无输出，但返回原 cand 保持无黑框）
+        probe = ap
+        if os.name == "nt" and probe.lower().endswith("pythonw.exe"):
+            py_cli = probe[:-11] + "python.exe"
+            if os.path.isfile(py_cli):
+                probe = py_cli
+        try:
+            r = subprocess.run(
+                [probe, "-c", "import webview"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=4,
+            )
+            if r.returncode == 0:
+                return ap
+        except Exception:
+            continue
+    return ""
 
 
 def _notify_error(title: str, message: str):
@@ -458,6 +506,20 @@ def main(argv=None) -> int:
     try:
         import webview
     except ImportError:
+        if not getattr(sys, "frozen", False) and os.environ.get("SR_TOOLBOX_REEXEC") != "1":
+            alt = _find_python_with_webview()
+            if alt:
+                env = os.environ.copy()
+                env["SR_TOOLBOX_REEXEC"] = "1"
+                cmd = [alt, os.path.abspath(__file__)] + (list(argv) if argv is not None else sys.argv[1:])
+                app_dir = get_app_dir()
+                if args.smoke_test:
+                    return subprocess.run(cmd, cwd=app_dir, env=env).returncode
+                kw = {"cwd": app_dir, "env": env}
+                if os.name == "nt":
+                    kw["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                subprocess.Popen(cmd, **kw)
+                return 0
         _notify_error("未安装 pywebview", "未检测到 pywebview，请先运行：pip install pywebview")
         return 1
 
