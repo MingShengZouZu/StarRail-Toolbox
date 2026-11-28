@@ -76,10 +76,13 @@ code {
   gap: 8px;
 }
 
-.tb-star {
-  color: var(--gold);
-  font-size: 16px;
-  text-shadow: 0 0 12px rgba(242, 201, 125, 0.55);
+.tb-logo {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  display: block;
+  flex-shrink: 0;
+  filter: drop-shadow(0 0 6px rgba(242, 201, 125, 0.35));
 }
 
 .tb-title {

@@ -40,10 +40,11 @@ EXCLUDES = [
 
 
 def main() -> int:
-    entry = os.path.join(ROOT, "toolbox_app.py")
+    entry = os.path.join(ROOT, "scripts", "toolbox_app.py")
     web_dir = os.path.join(ROOT, "web")
     cfg_dir = os.path.join(ROOT, "config")
     mod_json = os.path.join(ROOT, "module.json")
+    icon_ico = os.path.join(web_dir, "assets", "app.ico")
     dist_dir = os.path.join(ROOT, "dist")
     work_dir = os.path.join(ROOT, "build")
 
@@ -60,6 +61,8 @@ def main() -> int:
         "--noupx",
         "--name",
         "StarRail-Toolbox",
+        "--paths",
+        ROOT,
         "--distpath",
         dist_dir,
         "--workpath",
@@ -73,6 +76,8 @@ def main() -> int:
         "--add-data",
         f"{mod_json}{sep}.",
     ]
+    if os.path.isfile(icon_ico):
+        cmd.extend(["--icon", icon_ico])
     for mod in EXCLUDES:
         cmd.extend(["--exclude-module", mod])
     cmd.append(entry)
@@ -91,6 +96,8 @@ def main() -> int:
             print(f"打包完成：{root_exe} ({size_mb:.1f} MB)", flush=True)
         except OSError as e:
             print(f"已生成 {dist_exe}，复制到根目录时提示：{e}", flush=True)
+    if os.path.isdir(work_dir):
+        shutil.rmtree(work_dir, ignore_errors=True)
     return 0
 
 

@@ -33,14 +33,14 @@ StarRailHub/
 
 ```powershell
 pip install -r requirements.txt
-python toolbox_app.py
+python scripts/toolbox_app.py
 ```
 
 ### 2. 运行单元测试与冒烟验证
 
 ```powershell
 pytest -v
-python toolbox_app.py --smoke-test
+python scripts/toolbox_app.py --smoke-test
 ```
 
 ### 3. 打包 Windows 单文件可执行程序

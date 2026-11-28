@@ -25,7 +25,7 @@ jobs:
 
       - name: Syntax check
         run: |
-          python -m py_compile toolbox_app.py core/paths.py core/registry.py core/mirrors.py core/downloader.py core/installer.py core/launcher.py core/datahub.py scripts/build_exe.py
+          python -m py_compile scripts/toolbox_app.py core/paths.py core/registry.py core/mirrors.py core/downloader.py core/installer.py core/launcher.py core/datahub.py scripts/build_exe.py scripts/make_icon.py
 
       - name: Run unit tests
         run: pytest -v

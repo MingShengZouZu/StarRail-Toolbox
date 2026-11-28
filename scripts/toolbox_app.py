@@ -22,6 +22,12 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+# 兼容直接运行 scripts/toolbox_app.py：确保项目根目录在 sys.path 中
+if not getattr(sys, "frozen", False):
+    _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if _PROJECT_ROOT not in sys.path:
+        sys.path.insert(0, _PROJECT_ROOT)
+
 from core.datahub import get_datahub_status
 from core.downloader import TaskManager
 from core.installer import install_from_github, install_from_zip, uninstall_module
@@ -633,6 +639,9 @@ def main(argv=None) -> int:
         "private_mode": False,
         "storage_path": get_webview_profile_dir(),
     }
+    icon_cand = os.path.join(web_dir, "assets", "app.ico")
+    if os.path.isfile(icon_cand):
+        start_kw["icon"] = icon_cand
 
     try:
         if args.smoke_test:
