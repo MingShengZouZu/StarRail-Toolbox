@@ -9,6 +9,8 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
+import time
 import urllib.parse
 import urllib.request
 
@@ -202,3 +204,156 @@ def launch_module(mod_id: str, payload: dict | None = None, app_dir: str | None 
             return {"ok": True, "id": mod_id, "mode": "launched-elevated"}
         raise
     return {"ok": True, "id": mod_id, "mode": "launched"}
+
+
+class EmbeddedManager:
+    """管理工具箱内嵌显示的无窗口（--no-gui）模块后台服务生命周期。"""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._managed: dict[str, dict] = {}  # mod_id -> {"proc": Popen | None, "port": int, "url": str}
+
+    def list_embedded(self) -> list[str]:
+        with self._lock:
+            alive: list[str] = []
+            dead: list[str] = []
+            for mid, info in self._managed.items():
+                proc = info.get("proc")
+                if proc is not None and proc.poll() is not None:
+                    dead.append(mid)
+                else:
+                    alive.append(mid)
+            for mid in dead:
+                self._managed.pop(mid, None)
+            return alive
+
+    def _build_headless_cmd(self, mod_dir: str, mf: dict, reg_item: dict) -> list[str]:
+        """构造无窗口服务启动命令（优先 Python 脚本 --no-gui，其次 EXE --no-gui）。"""
+        launcher_name = str(mf.get("launcher") or reg_item.get("defaultLauncher") or "").strip()
+        if launcher_name:
+            script_path = os.path.join(mod_dir, launcher_name)
+            if os.path.isfile(script_path):
+                py = sys.executable if (not getattr(sys, "frozen", False)) else _find_pythonw()
+                if os.name == "nt" and py.lower().endswith("python.exe"):
+                    pyw = py[:-10] + "pythonw.exe"
+                    if os.path.isfile(pyw):
+                        py = pyw
+                return [py, script_path, "--no-gui"]
+
+        exe_names = []
+        for cand_name in [mf.get("exe"), reg_item.get("defaultExe"), *(reg_item.get("exeAliases") or [])]:
+            if isinstance(cand_name, str) and cand_name.strip() and cand_name.strip() not in exe_names:
+                exe_names.append(cand_name.strip())
+        for name in exe_names:
+            cand = os.path.join(mod_dir, name)
+            if os.path.isfile(cand) and not cand.lower().endswith(".bat"):
+                return [cand, "--no-gui"]
+        raise FileNotFoundError("该模块未找到支持无窗口模式的启动入口")
+
+    def open_embedded(self, mod_id: str, app_dir: str | None = None, wait_timeout: float = 8.0) -> dict:
+        """以内嵌模式启动或附着模块，返回可直接加载进 iframe 的本地 URL。"""
+        if not is_valid_id(mod_id):
+            raise ValueError(f"非法模块 ID：{mod_id}")
+        root = os.path.abspath(app_dir or get_app_dir())
+        reg_item = next((m for m in read_registry(root) if m["id"] == mod_id), {})
+        mod_dir, mf, _ = locate_installed(mod_id, reg_item, root)
+        if not mod_dir or mf is None:
+            raise FileNotFoundError(f"模块 {mod_id} 尚未安装")
+
+        base_port = int(mf.get("port") or reg_item.get("port") or 0)
+        if base_port <= 0:
+            raise ValueError(f"模块 {mod_id} 不支持内嵌显示（无本地 Web 服务端口）")
+        expected_server = str(reg_item.get("serverName") or mf.get("launcher") or "")
+
+        # 1. 若已在运行，直接附着复用
+        status = probe_module_running(base_port, expected_server, mod_id=mod_id)
+        if status.get("running") and status.get("port"):
+            port = int(status["port"])
+            url = f"http://127.0.0.1:{port}/?embedded=1"
+            with self._lock:
+                if mod_id not in self._managed:
+                    self._managed[mod_id] = {"proc": None, "port": port, "url": url}
+                else:
+                    self._managed[mod_id]["port"] = port
+                    self._managed[mod_id]["url"] = url
+            return {"ok": True, "id": mod_id, "mode": "embedded", "port": port, "url": url, "attached": True}
+
+        # 2. 启动 --no-gui 无窗口后台服务
+        cmd = self._build_headless_cmd(mod_dir, mf, reg_item)
+        env = os.environ.copy()
+        _, core_data_dir = find_core_data_dir(root)
+        if core_data_dir and not env.get("STARRAIL_DATA_DIR"):
+            env["STARRAIL_DATA_DIR"] = core_data_dir
+
+        kw: dict = {
+            "cwd": mod_dir,
+            "env": env,
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+        }
+        if os.name == "nt":
+            kw["creationflags"] = (
+                getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            )
+
+        proc = subprocess.Popen(cmd, **kw)
+
+        # 3. 轮询等待本地 HTTP 服务就绪
+        deadline = time.monotonic() + wait_timeout
+        ready_port = 0
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                raise RuntimeError(f"模块 {mod_id} 后台服务提前退出（退出码 {proc.returncode}）")
+            st = probe_module_running(base_port, expected_server, timeout=0.25, mod_id=mod_id)
+            if st.get("running") and st.get("port"):
+                ready_port = int(st["port"])
+                break
+            time.sleep(0.08)
+
+        if not ready_port:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+            raise TimeoutError(f"等待模块 {mod_id} 本地服务就绪超时")
+
+        url = f"http://127.0.0.1:{ready_port}/?embedded=1"
+        with self._lock:
+            self._managed[mod_id] = {"proc": proc, "port": ready_port, "url": url}
+        return {"ok": True, "id": mod_id, "mode": "embedded", "port": ready_port, "url": url, "attached": False}
+
+    def close_embedded(self, mod_id: str) -> dict:
+        """关闭内嵌页签；若后台服务由工具箱拉起则一并优雅回收。"""
+        with self._lock:
+            info = self._managed.pop(mod_id, None)
+        stopped = False
+        if info and info.get("proc") is not None:
+            proc = info["proc"]
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=1.5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=1.0)
+                stopped = True
+            except Exception:
+                pass
+        return {"ok": True, "id": mod_id, "stoppedProcess": stopped}
+
+    def popout_module(self, mod_id: str, app_dir: str | None = None) -> dict:
+        """从内嵌视图平滑弹出为独立桌面窗口：先回收工具箱托管的 headless 进程，再拉起独立窗口。"""
+        res = self.close_embedded(mod_id)
+        if res.get("stoppedProcess"):
+            # 给系统留极短时间释放端口与 services.json
+            time.sleep(0.15)
+        return launch_module(mod_id, app_dir=app_dir)
+
+    def shutdown_all(self):
+        """工具箱退出时回收所有由工具箱拉起的无窗口子进程。"""
+        with self._lock:
+            ids = list(self._managed.keys())
+        for mid in ids:
+            self.close_embedded(mid)

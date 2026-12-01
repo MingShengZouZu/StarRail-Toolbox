@@ -9,77 +9,97 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- 自定义无边框标题栏 -->
+    <!-- Windows 资源管理器风格：一体化多标签标题栏 -->
     <header class="titlebar pywebview-drag-region">
       <div class="tb-brand">
         <img class="tb-logo" src="assets/app.svg" alt="StarRail-Toolbox" />
         <span class="tb-title">StarRail-Toolbox</span>
-        <span class="tb-ver" id="tb-version">v0.1.0</span>
       </div>
 
-      <div class="tb-pills">
-        <button class="pill" id="pill-datahub" title="查看共享底库状态">
-          <span class="dot" id="dot-datahub"></span>
-          <span id="txt-datahub">底库检测中…</span>
+      <!-- 打开的模块标签页栏 -->
+      <div class="tab-strip" id="tab-strip" role="tablist"></div>
+
+      <div class="tb-spacer pywebview-drag-region"></div>
+
+      <!-- 右侧当前内嵌标签页的快捷工具（紧邻窗口三键） -->
+      <div class="tb-tab-tools" id="tb-tab-tools" hidden>
+        <button class="tb-tool-btn" id="btn-embed-reload" title="刷新当前模块">↻</button>
+        <button class="tb-tool-btn tb-tool-popout" id="btn-embed-popout" title="将当前标签页弹出为独立窗口">
+          <span class="pop-ico">↗</span>
+          <span>独立窗口</span>
         </button>
-        <button class="pill" id="pill-mirror" title="查看镜像测速与加速源">
-          <span class="dot dot-accent" id="dot-mirror"></span>
-          <span id="txt-mirror">镜像测速中…</span>
-        </button>
+        <span class="tb-vdiv"></span>
       </div>
 
-      <div class="tb-actions">
-        <button class="icon-btn" id="btn-check-updates" title="检查全部模块更新">⟳</button>
-        <button class="icon-btn" id="btn-open-hub" title="打开平级生态目录">📁</button>
-        <div class="win-controls">
-          <button class="win-btn" id="win-min" title="最小化">─</button>
-          <button class="win-btn" id="win-max" title="最大化/还原">□</button>
-          <button class="win-btn win-close" id="win-close" title="关闭">✕</button>
-        </div>
+      <div class="win-controls">
+        <button class="win-btn" id="win-min" title="最小化">─</button>
+        <button class="win-btn" id="win-max" title="最大化 / 还原">□</button>
+        <button class="win-btn win-close" id="win-close" title="关闭">✕</button>
       </div>
     </header>
 
     <div class="app-body">
-      <!-- 左侧导航栏 -->
-      <aside class="sidebar">
+      <!-- 左侧导航栏（支持展开态 / 纯图标精简态自由切换） -->
+      <aside class="sidebar" id="sidebar">
         <nav class="nav-list">
-          <button class="nav-item active" data-view="modules">
-            <span class="nav-ico">✦</span>
-            <span>模块中心</span>
-            <span class="nav-badge" id="badge-modules">0</span>
+          <button class="nav-item active" data-view="my-modules" title="我的模块">
+            <span class="nav-ico">⊞</span>
+            <span class="nav-txt">我的模块</span>
           </button>
-          <button class="nav-item" data-view="tasks">
+          <button class="nav-item" data-view="store" title="模块商店">
+            <span class="nav-ico">✦</span>
+            <span class="nav-txt">模块商店</span>
+            <span class="nav-dot" id="dot-updates" hidden></span>
+          </button>
+          <button class="nav-item" data-view="tasks" title="下载任务">
             <span class="nav-ico">↓</span>
-            <span>下载任务</span>
+            <span class="nav-txt">下载任务</span>
             <span class="nav-badge" id="badge-tasks" hidden>0</span>
           </button>
-          <button class="nav-item" data-view="datahub">
+          <button class="nav-item" data-view="datahub" title="共享数据">
             <span class="nav-ico">◈</span>
-            <span>共享底库</span>
+            <span class="nav-txt">共享数据</span>
+            <span class="nav-dot nav-dot-warn" id="dot-datahub-warn" hidden></span>
           </button>
-          <button class="nav-item" data-view="mirrors">
-            <span class="nav-ico">⚡</span>
-            <span>镜像与设置</span>
+          <button class="nav-item" data-view="settings" title="设置">
+            <span class="nav-ico">⚙</span>
+            <span class="nav-txt">设置</span>
           </button>
         </nav>
 
-        <div class="sidebar-foot">
-          <div class="foot-label">微内核生态</div>
-          <div class="foot-sub">独立仓库 · 平级共存 · 共享底库</div>
+        <div class="sidebar-bottom">
+          <button class="sb-toggle-btn" id="btn-toggle-sidebar" title="切换精简图标模式">
+            <span class="nav-ico" id="sb-toggle-ico">◧</span>
+            <span class="nav-txt" id="sb-toggle-txt">精简侧栏</span>
+          </button>
         </div>
       </aside>
 
-      <!-- 主内容区 -->
-      <main class="content">
-        <!-- 视图 1：模块中心 -->
-        <section class="view active" id="view-modules">
+      <!-- 纯净主画布 -->
+      <main class="content" id="main-content">
+        <!-- 内嵌模块宿主容器（全尺寸无边距，支持多标签保活秒切） -->
+        <section class="view view-embed" id="view-embed">
+          <div class="embed-loading" id="embed-loading" hidden>
+            <div class="spinner"></div>
+            <div class="embed-loading-txt" id="embed-loading-txt">正在启动模块…</div>
+          </div>
+          <div class="embed-host" id="embed-host"></div>
+        </section>
+
+        <!-- 默认首页：我的模块（方案 A：大图标视觉启动磁贴） -->
+        <section class="view active" id="view-my-modules">
           <div class="view-head">
-            <div>
-              <h1>模块中心</h1>
-              <p class="view-desc">统一发现、安装、更新与启动平级独立工具模块；含 <code>.git</code> 的本地源码仓库自动开启防误删保护。</p>
-            </div>
+            <h1>我的模块</h1>
+          </div>
+          <div class="launcher-grid" id="launcher-grid"></div>
+        </section>
+
+        <!-- 视图：模块商店（紧凑横向管理列表） -->
+        <section class="view" id="view-store">
+          <div class="view-head">
+            <h1>模块商店</h1>
             <div class="head-actions">
-              <button class="btn btn-secondary" id="btn-refresh-modules">刷新状态</button>
+              <button class="btn btn-ghost" id="btn-refresh-modules">刷新</button>
               <button class="btn btn-primary" id="btn-check-all">检查更新</button>
             </div>
           </div>
@@ -91,80 +111,108 @@
             <button class="chip" data-filter="available">未安装 <span id="cnt-available">0</span></button>
           </div>
 
-          <div class="module-grid" id="module-grid"></div>
+          <div class="store-list" id="store-list"></div>
         </section>
 
-        <!-- 视图 2：下载任务 -->
+        <!-- 视图：下载任务 -->
         <section class="view" id="view-tasks">
           <div class="view-head">
-            <div>
-              <h1>下载与安装任务</h1>
-              <p class="view-desc">支持多源测速优选、Range 断点续传、失败自动切源与 SHA256 完整性校验。</p>
-            </div>
+            <h1>下载任务</h1>
           </div>
           <div class="task-list" id="task-list"></div>
         </section>
 
-        <!-- 视图 3：共享底库 -->
+        <!-- 视图：共享数据 -->
         <section class="view" id="view-datahub">
           <div class="view-head">
-            <div>
-              <h1>共享底库与库存联动</h1>
-              <p class="view-desc">全机仅维护一份游戏数据与背包库存，供图鉴、养成计算器与 OCR 模块共同读写。</p>
-            </div>
+            <h1>共享数据</h1>
             <div class="head-actions">
-              <button class="btn btn-secondary" id="btn-set-dataroot">设置共享数据目录</button>
-              <button class="btn btn-secondary" id="btn-refresh-datahub">重新诊断</button>
-              <button class="btn btn-primary" id="btn-open-datadir">打开底库目录</button>
+              <button class="btn btn-ghost" id="btn-set-dataroot">更改数据目录</button>
+              <button class="btn btn-ghost" id="btn-refresh-datahub">重新检测</button>
+              <button class="btn btn-primary" id="btn-open-datadir">打开目录</button>
             </div>
           </div>
           <div class="datahub-panel" id="datahub-panel"></div>
         </section>
 
-        <!-- 视图 4：镜像与设置 -->
-        <section class="view" id="view-mirrors">
+        <!-- 视图：设置 -->
+        <section class="view" id="view-settings">
           <div class="view-head">
-            <div>
-              <h1>多源镜像与测速设置</h1>
-              <p class="view-desc">并发测速自动挑选最快国内镜像源，下载失败时自动顺延至备用镜像与 GitHub 直连兜底。</p>
-            </div>
-            <div class="head-actions">
-              <button class="btn btn-secondary" id="btn-refresh-mirror-cfg">更新镜像表</button>
-              <button class="btn btn-primary" id="btn-probe-mirrors">并发测速</button>
+            <h1>设置</h1>
+          </div>
+
+          <div class="settings-section">
+            <div class="settings-title">模块默认打开方式</div>
+            <div class="mode-cards" id="open-mode-cards">
+              <button class="mode-card" data-open-mode="embedded">
+                <div class="mode-card-head">
+                  <span class="mode-radio"></span>
+                  <strong>工具箱内嵌标签页</strong>
+                  <span class="tag tag-accent">推荐</span>
+                </div>
+                <p>在工具箱内以多标签页直接打开模块，支持秒切并随时一键弹出为独立窗口。</p>
+              </button>
+              <button class="mode-card" data-open-mode="window">
+                <div class="mode-card-head">
+                  <span class="mode-radio"></span>
+                  <strong>独立窗口打开</strong>
+                </div>
+                <p>点击模块时直接启动各自的独立桌面窗口，适合双屏对照或单独常驻使用。</p>
+              </button>
             </div>
           </div>
 
-          <div class="mirror-mode-card">
-            <div>
-              <div class="card-title">下载路由策略</div>
-              <div class="card-sub" id="mirror-strategy-desc">自动选优：优先选择最近测速延迟最低的可用镜像源。</div>
+          <div class="settings-section">
+            <div class="settings-head-row">
+              <div>
+                <div class="settings-title">下载加速镜像</div>
+                <div class="settings-sub" id="mirror-strategy-desc">自动选优：优先选择延迟最低的可用节点。</div>
+              </div>
+              <div class="head-actions">
+                <button class="btn btn-ghost btn-sm" id="btn-mirror-auto">恢复自动</button>
+                <button class="btn btn-ghost btn-sm" id="btn-refresh-mirror-cfg">更新镜像表</button>
+                <button class="btn btn-primary btn-sm" id="btn-probe-mirrors">测速</button>
+              </div>
             </div>
-            <button class="btn btn-secondary" id="btn-mirror-auto">恢复自动选优</button>
+
+            <div class="mirror-table-wrap">
+              <table class="mirror-table">
+                <thead>
+                  <tr>
+                    <th>节点</th>
+                    <th>类型</th>
+                    <th>状态 / 延迟</th>
+                    <th class="r">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="mirror-tbody"></tbody>
+              </table>
+            </div>
           </div>
 
-          <div class="mirror-table-wrap">
-            <table class="mirror-table">
-              <thead>
-                <tr>
-                  <th>镜像源</th>
-                  <th>类型</th>
-                  <th>状态 / 延迟</th>
-                  <th>优先级</th>
-                  <th class="r">操作</th>
-                </tr>
-              </thead>
-              <tbody id="mirror-tbody"></tbody>
-            </table>
+          <div class="settings-section">
+            <div class="settings-title">关于</div>
+            <div class="about-row">
+              <div class="about-info">
+                <strong>StarRail-Toolbox</strong>
+                <span class="about-ver" id="tb-version">v0.1.0</span>
+                <span class="about-path" id="about-hub-dir"></span>
+              </div>
+              <button class="btn btn-ghost btn-sm" id="btn-open-hub">打开生态目录</button>
+            </div>
           </div>
         </section>
       </main>
     </div>
+  </div>
 
-    <!-- 底部状态栏 -->
-    <footer class="statusbar">
-      <span id="status-root">生态根目录：加载中…</span>
-      <span id="status-msg">就绪</span>
-    </footer>
+  <!-- 标签页右键菜单 -->
+  <div class="ctx-menu" id="tab-ctx-menu" hidden>
+    <button class="ctx-item" data-ctx="popout">↗ 弹出为独立窗口</button>
+    <button class="ctx-item" data-ctx="reload">↻ 重新加载页面</button>
+    <div class="ctx-sep"></div>
+    <button class="ctx-item" data-ctx="close">✕ 关闭标签页</button>
+    <button class="ctx-item" data-ctx="close-others">关闭其他标签页</button>
   </div>
 
   <!-- Toast 通知 -->

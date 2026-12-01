@@ -305,6 +305,12 @@ def list_modules(app_dir: str | None = None, running_map: dict | None = None, re
             "description": (mf.get("description") if installed and mf.get("description") else meta.get("description") or ""),
             "repo": (mf.get("repo") if installed and mf.get("repo") else meta.get("repo") or ""),
             "type": (mf.get("type") if installed and mf.get("type") else meta.get("type") or "standalone-app"),
+            "supportsEmbed": bool(
+                (mf.get("supportsEmbed") if installed and "supportsEmbed" in mf else meta.get("supportsEmbed"))
+                or (int((mf.get("port") if installed and mf.get("port") else meta.get("port")) or 0) > 0
+                    and (mf.get("type") if installed and mf.get("type") else meta.get("type")) == "standalone-app")
+            ),
+            "iconUrl": f"/api/modules/{mid}/icon",
             "status": meta.get("status") or "active",
             "port": int((mf.get("port") if installed and mf.get("port") else meta.get("port")) or 0),
             "provides": list(mf.get("provides") if installed and isinstance(mf.get("provides"), list) else (meta.get("provides") or [])),
@@ -348,3 +354,86 @@ def fetch_latest_release(repo: str, timeout: int = 12) -> dict | None:
         return None
     releases = [r for r in (releases or []) if isinstance(r, dict) and not r.get("draft")]
     return releases[0] if releases else None
+
+
+_ICON_MIME = {
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+    ".webp": "image/webp",
+    ".jpg": "image/jpeg",
+}
+
+_FALLBACK_ICON_SPECS = {
+    "magicdata": ("#7c6cf6", "#f2c97d", "✦"),
+    "calc": ("#38bdf8", "#f2c97d", "∑"),
+    "ocr": ("#34d399", "#e2f7ef", "◎"),
+    "datahub": ("#a78bfa", "#ddd6fe", "◈"),
+}
+
+
+def _make_fallback_svg(mod_id: str) -> bytes:
+    c1, c2, sym = _FALLBACK_ICON_SPECS.get(mod_id, ("#6366f1", "#f2c97d", (mod_id[:1] or "★").upper()))
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+        '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+        f'<stop offset="0%" stop-color="#171e35"/><stop offset="100%" stop-color="#0d1222"/>'
+        '</linearGradient></defs>'
+        '<rect x="2" y="2" width="60" height="60" rx="14" fill="url(#g)" '
+        f'stroke="{c1}" stroke-opacity="0.55" stroke-width="2"/>'
+        f'<text x="32" y="42" text-anchor="middle" font-size="30" font-family="Segoe UI, sans-serif" '
+        f'font-weight="700" fill="{c2}">{sym}</text>'
+        '</svg>'
+    )
+    return svg.encode("utf-8")
+
+
+def find_module_icon(mod_id: str, app_dir: str | None = None) -> tuple[str, bytes]:
+    """查找并返回模块的应用程序图标 (content_type, raw_bytes)。
+
+    优先读取已安装模块目录中的实际图标文件（支持 module.json 声明或常见路径），
+    确保子模块后续更换图标时工具箱自动同步显示；未找到时返回模块专属 SVG 兜底图标。
+    """
+    if not is_valid_id(mod_id):
+        return "image/svg+xml", _make_fallback_svg("app")
+
+    root = os.path.abspath(app_dir or get_app_dir())
+    mod_dir, mf, _ = locate_installed(mod_id, app_dir=root)
+    if mod_dir and os.path.isdir(mod_dir):
+        candidates: list[str] = []
+        if isinstance(mf, dict) and isinstance(mf.get("icon"), str) and mf["icon"].strip():
+            candidates.append(mf["icon"].strip())
+        candidates.extend([
+            "web/assets/app.svg",
+            "web/assets/app.png",
+            "web/assets/app.ico",
+            "assets/app.svg",
+            "assets/app.png",
+            "assets/app.ico",
+            "_internal/web/assets/app.svg",
+            "_internal/web/assets/app.png",
+            "_internal/web/assets/app.ico",
+            "app.svg",
+            "app.png",
+            "app.ico",
+            "icon.ico",
+        ])
+        mod_abs = os.path.abspath(mod_dir)
+        for rel in candidates:
+            full = os.path.abspath(os.path.join(mod_abs, rel))
+            try:
+                if os.path.commonpath([mod_abs, full]) != mod_abs:
+                    continue
+            except ValueError:
+                continue
+            if os.path.isfile(full):
+                ext = os.path.splitext(full)[1].lower()
+                ctype = _ICON_MIME.get(ext)
+                if ctype:
+                    try:
+                        with open(full, "rb") as f:
+                            return ctype, f.read()
+                    except OSError:
+                        pass
+
+    return "image/svg+xml", _make_fallback_svg(mod_id)

@@ -1,13 +1,28 @@
 (() => {
   "use strict";
 
+  const SHORT_TAGLINES = {
+    magicdata: "角色、光锥与遗器离线图鉴",
+    calc: "角色与光锥养成材料规划",
+    ocr: "背包材料与开拓力自动识别",
+    datahub: "生态共享数据与素材底库",
+  };
+
   const state = {
-    view: "modules",
+    view: "my-modules",       // "my-modules" | "embed" | "store" | "tasks" | "datahub" | "settings"
+    activeEmbedId: "",
+    openTabOrder: [],
+    embeddedFrames: {},       // modId -> { url, frameEl }
+    ctxTabId: "",
     filter: "all",
     modules: [],
     tasks: [],
     mirrors: null,
     datahub: null,
+    settings: {
+      defaultOpenMode: "embedded",
+      sidebarCompact: false,
+    },
     hubParentDir: "",
   };
 
@@ -39,12 +54,7 @@
     el.className = `toast ${kind === "ok" ? "ok" : kind === "err" ? "err" : ""}`;
     el.textContent = msg;
     wrap.appendChild(el);
-    setTimeout(() => el.remove(), 3600);
-  }
-
-  function setStatusMsg(text) {
-    const el = $("#status-msg");
-    if (el) el.textContent = text;
+    setTimeout(() => el.remove(), 3200);
   }
 
   function fmtBytes(n) {
@@ -68,14 +78,220 @@
       .replace(/"/g, "&quot;");
   }
 
-  function switchView(view) {
-    state.view = view;
-    $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
-    $$(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${view}`));
+  function getMod(id) {
+    return state.modules.find((m) => m.id === id) || null;
   }
 
-  /* ---------- 模块中心渲染 ---------- */
-  function renderModules() {
+  function getShortTagline(m) {
+    if (SHORT_TAGLINES[m.id]) return SHORT_TAGLINES[m.id];
+    const raw = String(m.description || "").split(/[：:。；;]/)[0].trim();
+    return raw.length > 22 ? raw.slice(0, 22) + "…" : raw;
+  }
+
+  /* ---------- 侧边栏折叠状态 ---------- */
+  function applySidebarCompact() {
+    const compact = Boolean(state.settings.sidebarCompact);
+    $("#sidebar").classList.toggle("compact", compact);
+    $("#btn-toggle-sidebar").title = compact ? "展开侧边栏" : "切换精简图标模式";
+    $("#sb-toggle-txt").textContent = compact ? "展开侧栏" : "精简侧栏";
+  }
+
+  /* ---------- 顶栏 Windows 资源管理器风格标签页渲染 ---------- */
+  function renderTabStrip() {
+    const strip = $("#tab-strip");
+    if (!state.openTabOrder.length) {
+      strip.innerHTML = "";
+    } else {
+      strip.innerHTML = state.openTabOrder.map((mid) => {
+        const m = getMod(mid);
+        const isActive = state.view === "embed" && state.activeEmbedId === mid;
+        const iconUrl = m?.iconUrl || `/api/modules/${mid}/icon`;
+        const name = m?.name || mid;
+        return `
+          <div class="exp-tab ${isActive ? "active" : ""}" data-tab-id="${esc(mid)}" role="tab" aria-selected="${isActive}" title="${esc(name)}">
+            <img class="exp-tab-icon" src="${esc(iconUrl)}" alt="" />
+            <span class="exp-tab-title">${esc(name)}</span>
+            <button class="exp-tab-close" data-tab-close="${esc(mid)}" title="关闭标签页">✕</button>
+          </div>
+        `;
+      }).join("");
+    }
+
+    $("#tb-tab-tools").hidden = !(state.view === "embed" && state.activeEmbedId);
+  }
+
+  function switchView(view, embedId = "") {
+    state.view = view;
+    state.activeEmbedId = view === "embed" ? embedId : "";
+
+    $$(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
+    $$(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${view}`));
+
+    Object.entries(state.embeddedFrames).forEach(([mid, entry]) => {
+      entry.frameEl.classList.toggle("active", view === "embed" && mid === state.activeEmbedId);
+    });
+
+    renderTabStrip();
+  }
+
+  /* ---------- 模块打开 / 内嵌标签页 / 弹出独立窗口 / 关闭 ---------- */
+  async function openModule(modId, forceMode = "") {
+    const mod = getMod(modId);
+    if (!mod || !mod.installed) return;
+
+    const wantMode = forceMode || (mod.supportsEmbed ? state.settings.defaultOpenMode : "window");
+    if (wantMode === "window" || !mod.supportsEmbed) {
+      try {
+        const res = await api(`/api/modules/${modId}/launch`, { method: "POST" });
+        toast(res.mode === "focused" ? `已前置「${mod.name}」窗口` : `已打开独立窗口：${mod.name}`, "ok");
+        setTimeout(refreshModules, 1000);
+      } catch (err) {
+        toast(err.message, "err");
+      }
+      return;
+    }
+
+    if (state.embeddedFrames[modId]) {
+      if (!state.openTabOrder.includes(modId)) {
+        state.openTabOrder.push(modId);
+      }
+      switchView("embed", modId);
+      return;
+    }
+
+    if (!state.openTabOrder.includes(modId)) {
+      state.openTabOrder.push(modId);
+    }
+    switchView("embed", modId);
+
+    const loading = $("#embed-loading");
+    $("#embed-loading-txt").textContent = `正在启动 ${mod.name}…`;
+    loading.hidden = false;
+
+    try {
+      const res = await api(`/api/modules/${modId}/embed`, { method: "POST" });
+      const frame = document.createElement("iframe");
+      frame.className = "embed-frame active";
+      frame.dataset.modId = modId;
+      frame.src = res.url;
+      frame.addEventListener("load", () => {
+        if (state.activeEmbedId === modId) {
+          loading.hidden = true;
+        }
+      }, { once: true });
+      $("#embed-host").appendChild(frame);
+      state.embeddedFrames[modId] = { url: res.url, frameEl: frame };
+      setTimeout(() => {
+        if (state.activeEmbedId === modId) loading.hidden = true;
+      }, 1800);
+      renderTabStrip();
+      refreshModules();
+    } catch (err) {
+      loading.hidden = true;
+      state.openTabOrder = state.openTabOrder.filter((x) => x !== modId);
+      if (state.openTabOrder.length > 0) {
+        switchView("embed", state.openTabOrder[state.openTabOrder.length - 1]);
+      } else {
+        switchView("my-modules");
+      }
+      toast(`内嵌启动失败：${err.message}`, "err");
+    }
+  }
+
+  async function closeEmbedded(modId) {
+    const idx = state.openTabOrder.indexOf(modId);
+    state.openTabOrder = state.openTabOrder.filter((x) => x !== modId);
+    const entry = state.embeddedFrames[modId];
+    if (entry) {
+      entry.frameEl.remove();
+      delete state.embeddedFrames[modId];
+    }
+    await api(`/api/modules/${modId}/close-embed`, { method: "POST" }).catch(() => {});
+
+    if (state.view === "embed" && state.activeEmbedId === modId) {
+      if (state.openTabOrder.length > 0) {
+        const nextIdx = Math.min(Math.max(0, idx), state.openTabOrder.length - 1);
+        switchView("embed", state.openTabOrder[nextIdx]);
+      } else {
+        switchView("my-modules");
+      }
+    } else {
+      renderTabStrip();
+    }
+    refreshModules();
+  }
+
+  async function closeOtherTabs(keepModId) {
+    const others = state.openTabOrder.filter((x) => x !== keepModId);
+    for (const mid of others) {
+      await closeEmbedded(mid);
+    }
+    if (state.embeddedFrames[keepModId]) {
+      switchView("embed", keepModId);
+    }
+  }
+
+  async function popoutModule(modId) {
+    const mod = getMod(modId);
+    const idx = state.openTabOrder.indexOf(modId);
+    state.openTabOrder = state.openTabOrder.filter((x) => x !== modId);
+    const entry = state.embeddedFrames[modId];
+    if (entry) {
+      entry.frameEl.remove();
+      delete state.embeddedFrames[modId];
+    }
+    if (state.view === "embed" && state.activeEmbedId === modId) {
+      if (state.openTabOrder.length > 0) {
+        const nextIdx = Math.min(Math.max(0, idx), state.openTabOrder.length - 1);
+        switchView("embed", state.openTabOrder[nextIdx]);
+      } else {
+        switchView("my-modules");
+      }
+    } else {
+      renderTabStrip();
+    }
+    try {
+      await api(`/api/modules/${modId}/popout`, { method: "POST" });
+      toast(`已弹出独立窗口：${mod?.name || modId}`, "ok");
+      setTimeout(refreshModules, 1000);
+    } catch (err) {
+      toast(err.message, "err");
+    }
+  }
+
+  /* ---------- 方案 A：我的模块（大图标视觉启动磁贴） ---------- */
+  function renderMyModules() {
+    const grid = $("#launcher-grid");
+    const installed = state.modules.filter((m) => m.installed && m.status !== "planned");
+    if (!installed.length) {
+      grid.innerHTML = `
+        <div class="empty-box" style="grid-column:1/-1;">
+          <div>尚未安装任何工具模块</div>
+          <button class="btn btn-primary btn-sm" id="btn-go-store">前往模块商店</button>
+        </div>
+      `;
+      $("#btn-go-store")?.addEventListener("click", () => switchView("store"));
+      return;
+    }
+
+    grid.innerHTML = installed.map((m) => {
+      const isLive = Boolean(state.embeddedFrames[m.id] || m.running);
+      return `
+        <div class="launch-tile ${isLive ? "live" : ""}" data-tile-open="${esc(m.id)}" role="button" tabindex="0">
+          ${isLive ? `<span class="tile-live-dot" title="运行中"></span>` : ""}
+          <button class="tile-popout-btn" data-tile-popout="${esc(m.id)}" title="以独立窗口打开">↗</button>
+          <div class="tile-icon-wrap">
+            <img class="tile-icon" src="${esc(m.iconUrl)}" alt="${esc(m.name)}" />
+          </div>
+          <div class="tile-name">${esc(m.name)}</div>
+          <div class="tile-sub">${esc(getShortTagline(m))}</div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  /* ---------- 模块商店（紧凑横向管理列表） ---------- */
+  function renderStore() {
     const mods = state.modules;
     const cntAll = mods.length;
     const cntInstalled = mods.filter((m) => m.installed).length;
@@ -86,7 +302,7 @@
     $("#cnt-installed").textContent = cntInstalled;
     $("#cnt-updatable").textContent = cntUpdatable;
     $("#cnt-available").textContent = cntAvail;
-    $("#badge-modules").textContent = `${cntInstalled}/${cntAll}`;
+    $("#dot-updates").hidden = cntUpdatable === 0;
 
     const filtered = mods.filter((m) => {
       if (state.filter === "installed") return m.installed;
@@ -95,216 +311,202 @@
       return true;
     });
 
-    const grid = $("#module-grid");
+    const list = $("#store-list");
     if (!filtered.length) {
-      grid.innerHTML = `<div class="empty-box">当前筛选条件下暂无模块</div>`;
+      list.innerHTML = `<div class="empty-box" style="border:none;">当前筛选条件下暂无模块</div>`;
       return;
     }
 
-    grid.innerHTML = filtered.map((m) => {
+    list.innerHTML = filtered.map((m) => {
+      const isEmbedded = Boolean(state.embeddedFrames[m.id]);
       const statusTag = m.status === "planned"
         ? `<span class="tag tag-planned">规划中</span>`
-        : m.running
-          ? `<span class="tag tag-running">● 运行中 :${m.runningPort}</span>`
-          : m.installed
-            ? `<span class="tag">○ 已安装</span>`
-            : `<span class="tag">未安装</span>`;
+        : isEmbedded
+          ? `<span class="tag tag-running">● 标签已开</span>`
+          : m.running
+            ? `<span class="tag tag-running">● 运行中</span>`
+            : m.installed
+              ? `<span class="tag">已安装</span>`
+              : `<span class="tag">未安装</span>`;
 
-      const devTag = m.devMode ? `<span class="tag tag-dev">开发态 .git</span>` : "";
-      const updTag = m.hasUpdate ? `<span class="tag tag-update">新版本 v${esc(m.latestVersion)}</span>` : "";
-
+      const updTag = m.hasUpdate ? `<span class="tag tag-update">新版 v${esc(m.latestVersion)}</span>` : "";
+      const devTag = m.devMode ? `<span class="tag tag-accent" title="本地源码仓库，已开启防误删保护">源码</span>` : "";
       const verText = m.installed
-        ? `v${esc(m.version)}${m.latestVersion ? ` · 最新 v${esc(m.latestVersion)}` : ""}`
-        : (m.latestVersion ? `最新 v${esc(m.latestVersion)}` : "尚未安装");
-
-      const depChips = [
-        ...(m.provides || []).map((p) => `<span class="dep-chip provide">提供: ${esc(p)}</span>`),
-        ...(m.dependencies || []).map((d) => `<span class="dep-chip ${d.ready ? "ok" : "miss"}">依赖: ${esc(d.id)} ${d.ready ? "✓" : "✕"}</span>`),
-        ...(m.optionalDeps || []).map((d) => `<span class="dep-chip ${d.ready ? "ok" : ""}">联动: ${esc(d.id)} ${d.ready ? "✓" : "○"}</span>`),
-      ].join("");
+        ? `v${esc(m.version)}`
+        : (m.latestVersion ? `v${esc(m.latestVersion)}` : "");
 
       let primaryBtn = "";
       if (m.status === "planned") {
-        primaryBtn = `<button class="btn btn-secondary btn-sm" disabled>敬请期待</button>`;
+        primaryBtn = `<button class="btn btn-ghost btn-sm" disabled>敬请期待</button>`;
       } else if (m.installed) {
-        const launchLabel = m.running ? "前置窗口" : "启动";
-        primaryBtn = `<button class="btn ${m.running ? "btn-gold" : "btn-primary"} btn-sm" data-act="launch" data-id="${esc(m.id)}">${launchLabel}</button>`;
+        primaryBtn = `<button class="btn btn-primary btn-sm" data-act="open" data-id="${esc(m.id)}">${isEmbedded ? "切换" : "打开"}</button>`;
       } else {
-        primaryBtn = `<button class="btn btn-primary btn-sm" data-act="install" data-id="${esc(m.id)}">一键安装</button>`;
+        primaryBtn = `<button class="btn btn-primary btn-sm" data-act="install" data-id="${esc(m.id)}">安装</button>`;
       }
 
       const updateBtn = (m.installed && m.hasUpdate)
-        ? `<button class="btn btn-gold btn-sm" data-act="install" data-id="${esc(m.id)}" ${m.devMode ? 'disabled title="开发态仓库（含 .git）已禁止覆盖，请使用 git pull"' : ""}>更新</button>`
+        ? `<button class="btn btn-gold btn-sm" data-act="install" data-id="${esc(m.id)}" ${m.devMode ? 'disabled title="本地源码仓库已禁止覆盖"' : ""}>更新</button>`
         : "";
 
       const dirBtn = m.installed && m.installDir
-        ? `<button class="btn btn-secondary btn-sm" data-act="open-dir" data-path="${esc(m.installDir)}">目录</button>`
+        ? `<button class="btn btn-ghost btn-sm" data-act="open-dir" data-path="${esc(m.installDir)}">目录</button>`
         : "";
 
-      const importBtn = m.status !== "planned"
-        ? `<button class="btn btn-secondary btn-sm" data-act="import" data-id="${esc(m.id)}" ${m.devMode ? 'disabled title="开发态仓库已禁止覆盖"' : ""}>导入 ZIP</button>`
+      const importBtn = m.status !== "planned" && !m.devMode
+        ? `<button class="btn btn-ghost btn-sm" data-act="import" data-id="${esc(m.id)}">导入</button>`
         : "";
 
-      const uninstallBtn = m.installed
-        ? `<button class="btn btn-danger btn-sm" data-act="uninstall" data-id="${esc(m.id)}" ${m.devMode ? 'disabled title="开发态仓库（含 .git）已禁止卸载"' : ""}>卸载</button>`
+      const uninstallBtn = m.installed && !m.devMode
+        ? `<button class="btn btn-danger btn-sm" data-act="uninstall" data-id="${esc(m.id)}">卸载</button>`
         : "";
 
       return `
-        <article class="mod-card">
-          <div class="mod-top">
-            <div>
-              <div class="mod-name">${esc(m.name)}</div>
-              <div class="mod-meta">
-                <span>${verText}</span>
-                ${devTag}
-                ${updTag}
-              </div>
+        <div class="store-row">
+          <img class="store-icon" src="${esc(m.iconUrl)}" alt="${esc(m.name)}" />
+          <div class="store-info">
+            <div class="store-title-line">
+              <span class="store-name">${esc(m.name)}</span>
+              ${verText ? `<span class="store-ver">${verText}</span>` : ""}
+              ${statusTag}
+              ${devTag}
+              ${updTag}
             </div>
-            ${statusTag}
+            <div class="store-desc" title="${esc(m.description)}">${esc(m.description)}</div>
           </div>
-          <p class="mod-desc">${esc(m.description)}</p>
-          <div class="mod-deps">${depChips}</div>
-          <div class="mod-actions">
+          <div class="store-actions">
             ${primaryBtn}
             ${updateBtn}
             ${dirBtn}
-            <span class="spacer"></span>
             ${importBtn}
             ${uninstallBtn}
           </div>
-        </article>
+        </div>
       `;
     }).join("");
   }
 
-  /* ---------- 任务渲染 ---------- */
+  function renderAllModulesViews() {
+    renderMyModules();
+    renderStore();
+    renderTabStrip();
+  }
+
+  /* ---------- 下载任务渲染 ---------- */
   function renderTasks() {
-    const tasks = state.tasks;
-    const active = tasks.filter((t) => t.status === "running").length;
+    const tasks = state.tasks || [];
+    const runningCnt = tasks.filter((t) => t.status === "running").length;
     const badge = $("#badge-tasks");
-    if (active > 0) {
-      badge.hidden = false;
-      badge.textContent = String(active);
-    } else {
-      badge.hidden = true;
-    }
+    badge.hidden = runningCnt === 0;
+    badge.textContent = String(runningCnt);
 
     const list = $("#task-list");
     if (!tasks.length) {
-      list.innerHTML = `<div class="empty-box">暂无下载或安装任务</div>`;
+      list.innerHTML = `<div class="empty-box">暂无下载任务</div>`;
       return;
     }
 
+    const stageLabel = {
+      queued: "排队中",
+      "fetching-release": "获取版本信息",
+      probing: "选择加速节点",
+      downloading: "下载中",
+      verifying: "校验完整性",
+      extracting: "安装中",
+      done: "已完成",
+      failed: "失败",
+      cancelled: "已取消",
+    };
+
     list.innerHTML = tasks.map((t) => {
-      const pct = t.dlTotal > 0 ? Math.min(100, Math.round((t.dlDone / t.dlTotal) * 100)) : (t.status === "done" ? 100 : 12);
-      const speed = t.speedBps > 0 ? `${fmtBytes(t.speedBps)}/s` : "";
-      const sizeStr = t.dlTotal > 0 ? `${fmtBytes(t.dlDone)} / ${fmtBytes(t.dlTotal)} (${pct}%)` : (t.dlDone > 0 ? fmtBytes(t.dlDone) : "");
-      const statusTag = t.status === "done"
-        ? `<span class="tag tag-running">完成</span>`
-        : t.status === "error"
-          ? `<span class="tag" style="color:#ff9ba5;border-color:rgba(239,111,124,.4)">失败</span>`
-          : t.status === "cancelled"
-            ? `<span class="tag tag-dev">已取消</span>`
-            : `<span class="tag tag-update">进行中</span>`;
-
-      const actionBtn = t.status === "running"
-        ? `<button class="btn btn-secondary btn-sm" data-cancel-task="${esc(t.id)}">取消（保留断点）</button>`
-        : (t.status === "error" || t.status === "cancelled")
-          ? `<button class="btn btn-primary btn-sm" data-retry-mod="${esc(t.moduleId)}">断点续传重试</button>`
-          : "";
-
+      const pct = Math.max(0, Math.min(100, Number(t.percent || 0)));
+      const speedText = t.speedBps ? `${fmtBytes(t.speedBps)}/s` : "";
+      const sizeText = t.totalBytes
+        ? `${fmtBytes(t.downloadedBytes)} / ${fmtBytes(t.totalBytes)}`
+        : (t.downloadedBytes ? fmtBytes(t.downloadedBytes) : "");
       return `
         <div class="task-card">
-          <div class="task-head">
-            <div class="task-title">${esc(t.moduleName)} <span style="color:var(--dim);font-weight:400;font-size:12px;">(${esc(t.moduleId)})</span></div>
-            <div style="display:flex;align-items:center;gap:8px;">
-              ${statusTag}
-              ${actionBtn}
+          <div class="task-top">
+            <div>
+              <strong>${esc(t.moduleName || t.moduleId)}</strong>
+              <span class="tag" style="margin-left:8px;">${esc(stageLabel[t.stage] || t.stage)}</span>
+              ${t.mirrorName ? `<span class="tag tag-accent" style="margin-left:6px;">${esc(t.mirrorName)}</span>` : ""}
+            </div>
+            <div>
+              ${t.status === "running"
+                ? `<button class="btn btn-danger btn-sm" data-cancel-task="${esc(t.id)}">取消</button>`
+                : (t.status === "failed" || t.status === "cancelled")
+                  ? `<button class="btn btn-ghost btn-sm" data-retry-mod="${esc(t.moduleId)}">重试</button>`
+                  : `<span class="tag tag-running">完成</span>`}
             </div>
           </div>
-          <div class="task-sub">
-            <span>${esc(t.stageLabel || "")}</span>
-            ${t.mirror ? `<span>镜像：${esc(t.mirror)}</span>` : ""}
-            ${sizeStr ? `<span>${sizeStr}</span>` : ""}
-            ${speed ? `<span style="color:var(--gold);">${speed}</span>` : ""}
+          <div class="progress-track"><div class="progress-fill" style="width:${pct.toFixed(1)}%"></div></div>
+          <div class="task-meta">
+            <span>${esc(t.error ? `错误：${t.error}` : (t.message || ""))}</span>
+            <span>${[sizeText, speedText, `${pct.toFixed(1)}%`].filter(Boolean).join(" · ")}</span>
           </div>
-          <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
-          ${t.error ? `<div style="color:#ff9ba5;font-size:12px;">${esc(t.error)}</div>` : ""}
         </div>
       `;
     }).join("");
   }
 
-  /* ---------- 共享底库渲染 ---------- */
+  /* ---------- 共享数据页渲染 ---------- */
   function renderDatahub() {
     const d = state.datahub;
     if (!d) return;
+    $("#dot-datahub-warn").hidden = Boolean(d.ready);
 
-    const dot = $("#dot-datahub");
-    const txt = $("#txt-datahub");
-    dot.className = `dot ${d.ready ? "ok" : "warn"}`;
-    txt.textContent = d.ready ? `底库: 已就绪 (${d.sourceKind})` : "底库: 未就绪";
-
+    const panel = $("#datahub-panel");
     const st = d.stats || {};
     const inv = d.inventory || {};
-
-    $("#datahub-panel").innerHTML = `
+    panel.innerHTML = `
       <div class="info-card">
-        <div class="card-title">生态统一数据目录（bootstrap.json）</div>
-        <div class="card-sub">遵循 <code>ECOSYSTEM-SPEC v1.0</code>：C 盘仅保留 ~100B 门牌号指针 <code>bootstrap.json</code>，数据、存档、缓存与日志全部落盘至自选 <code>&lt;dataRoot&gt;</code>。</div>
-        <div class="kv-list">
-          <div class="kv-row"><span>当前 dataRoot</span><span>${esc(d.dataRoot || "—")}</span></div>
-          <div class="kv-row"><span>生效来源</span><span><code>${esc(d.dataRootSource || "fallback")}</code>${d.bootstrapConfigured ? "（已配置 bootstrap.json）" : "（尚未自定义，建议选择非 C 盘目录）"}</span></div>
-          <div class="kv-row"><span>门牌号文件</span><span>${esc(d.bootstrapPath || "—")}</span></div>
-        </div>
-      </div>
-
-      <div class="info-card">
-        <div class="card-title">核心游戏数据底库（core-data）</div>
-        <div class="card-sub">按 <code>STARRAIL_DATA_DIR</code> → <code>&lt;dataRoot&gt;/data</code> → 平级 <code>StarRail-MagicData/web</code> 自动探测。</div>
-        <div class="stat-grid">
+        <h3>共享数据底库</h3>
+        <div class="stat-row">
           <div class="stat-box"><div class="stat-num">${st.characters || 0}</div><div class="stat-lbl">角色</div></div>
           <div class="stat-box"><div class="stat-num">${st.lightCones || 0}</div><div class="stat-lbl">光锥</div></div>
           <div class="stat-box"><div class="stat-num">${st.relics || 0}</div><div class="stat-lbl">遗器</div></div>
-          <div class="stat-box"><div class="stat-num">${st.items || 0}</div><div class="stat-lbl">材料/道具</div></div>
+          <div class="stat-box"><div class="stat-num">${st.items || 0}</div><div class="stat-lbl">材料</div></div>
         </div>
         <div class="kv-list">
-          <div class="kv-row"><span>状态</span><span style="color:${d.ready ? "var(--ok)" : "var(--warn)"}">${d.ready ? "已就绪" : "未检测到数据底库（请安装 MagicData 或 DataHub）"}</span></div>
-          <div class="kv-row"><span>生效路径</span><span>${esc(d.dataDir || "未找到")}</span></div>
-          <div class="kv-row"><span>底库更新时间</span><span>${esc(st.updatedAt || "—")}</span></div>
+          <div class="kv"><span class="k">状态</span><span class="v">${d.ready ? "已就绪" : "未就绪"}</span></div>
+          <div class="kv"><span class="k">共享根目录</span><span class="v">${esc(d.dataRoot || "—")}</span></div>
+          <div class="kv"><span class="k">底库路径</span><span class="v">${esc(d.dataDir || "—")}</span></div>
+          <div class="kv"><span class="k">更新时间</span><span class="v">${esc(st.updatedAt || "—")}</span></div>
         </div>
       </div>
 
       <div class="info-card">
-        <div class="card-title">共享背包与开拓力（user/inventory.json）</div>
-        <div class="card-sub">供 <code>StarRailOCR</code> 写入，并由 <code>StarRail-Calc</code> 与 <code>StarRail-MagicData</code> 实时读取。</div>
+        <h3>背包与开拓力存档</h3>
         <div class="kv-list">
-          <div class="kv-row"><span>文件状态</span><span style="color:${inv.exists ? "var(--ok)" : "var(--dim)"}">${inv.exists ? `已同步 (rev ${inv.rev || 0})` : "尚未生成（运行 StarRailOCR 后自动创建）"}</span></div>
-          <div class="kv-row"><span>已记录材料种数</span><span>${inv.itemCount || 0}</span></div>
-          <div class="kv-row"><span>当前开拓力</span><span>${esc(inv.staminaText || "—")}</span></div>
-          <div class="kv-row"><span>最后同步</span><span>${esc(inv.updatedAt || "—")}</span></div>
-          <div class="kv-row"><span>文件路径</span><span>${esc(inv.path || "—")}</span></div>
+          <div class="kv"><span class="k">状态</span><span class="v">${inv.exists ? "已同步" : "尚未生成"}</span></div>
+          <div class="kv"><span class="k">材料条目</span><span class="v">${inv.itemCount || 0} 项</span></div>
+          <div class="kv"><span class="k">开拓力</span><span class="v">${esc(inv.staminaText || "—")}</span></div>
+          <div class="kv"><span class="k">最近写入</span><span class="v">${esc(inv.updatedAt || "—")}</span></div>
+          <div class="kv"><span class="k">文件路径</span><span class="v">${esc(inv.path || "—")}</span></div>
         </div>
       </div>
     `;
   }
 
-  /* ---------- 镜像与测速渲染 ---------- */
+  /* ---------- 设置页渲染 ---------- */
+  function renderSettings() {
+    const mode = state.settings?.defaultOpenMode || "embedded";
+    $$("#open-mode-cards .mode-card").forEach((c) => {
+      c.classList.toggle("active", c.dataset.openMode === mode);
+    });
+    $("#about-hub-dir").textContent = state.hubParentDir || "";
+  }
+
   function renderMirrors() {
     const m = state.mirrors;
     if (!m) return;
 
-    const pillTxt = $("#txt-mirror");
-    if (m.bestName) {
-      const lat = m.bestLatencyMs >= 0 ? ` ${m.bestLatencyMs}ms` : "";
-      pillTxt.textContent = `镜像: ${m.bestName}${lat}`;
+    const desc = $("#mirror-strategy-desc");
+    if (m.selectedId && m.selectedId !== "auto") {
+      desc.textContent = `手动锁定：${m.selectedId}（失败时仍会自动回退备用源）`;
     } else {
-      pillTxt.textContent = "镜像: 待测速";
+      desc.textContent = "自动选优：优先选择最近测速延迟最低的可用节点。";
     }
-
-    $("#mirror-strategy-desc").textContent = m.selectedId === "auto"
-      ? "当前模式：自动选优（优先使用测速延迟最低的可用国内镜像，失败自动切源）。"
-      : `当前模式：已手动锁定「${m.bestName || m.selectedId}」（失败时仍会自动回退其他备用源）。`;
 
     const tbody = $("#mirror-tbody");
     tbody.innerHTML = (m.sources || []).map((s) => {
@@ -312,45 +514,60 @@
       const isBest = m.bestId === s.id;
       let statusHtml = `<span style="color:var(--muted)">未测速</span>`;
       if (!s.enabled) {
-        statusHtml = `<span style="color:var(--muted)">未启用（预留）</span>`;
+        statusHtml = `<span style="color:var(--muted-2)">未启用</span>`;
       } else if (s.ok === true) {
-        statusHtml = `<span style="color:var(--ok);font-weight:600;">● 可用 · ${s.latencyMs} ms</span>`;
+        statusHtml = `<span style="color:var(--ok);font-weight:600;">● ${s.latencyMs} ms</span>`;
       } else if (s.ok === false) {
-        statusHtml = `<span style="color:#ff9ba5;">✕ 不可达 (${esc(s.error || "超时")})</span>`;
+        statusHtml = `<span style="color:var(--danger);">✕ ${esc(s.error || "不可达")}</span>`;
       }
 
       const btn = !s.enabled
-        ? `<button class="btn btn-secondary btn-sm" disabled>未启用</button>`
+        ? `<button class="btn btn-ghost btn-sm" disabled>未启用</button>`
         : isSelected
-          ? `<span class="tag tag-dev">已锁定</span>`
-          : `<button class="btn btn-secondary btn-sm" data-select-mirror="${esc(s.id)}">锁定此源</button>`;
+          ? `<span class="tag tag-accent">已锁定</span>`
+          : `<button class="btn btn-ghost btn-sm" data-select-mirror="${esc(s.id)}">锁定</button>`;
 
       return `
         <tr>
           <td>
             <strong>${esc(s.name)}</strong>
-            ${isBest ? `<span class="tag tag-running" style="margin-left:6px;">当前优选</span>` : ""}
+            ${isBest ? `<span class="tag tag-running" style="margin-left:6px;">优选</span>` : ""}
           </td>
           <td><code>${esc(s.kind)}</code></td>
           <td>${statusHtml}</td>
-          <td>${s.priority}</td>
           <td class="r">${btn}</td>
         </tr>
       `;
     }).join("");
   }
 
-  /* ---------- 数据刷新（渐进式非阻塞渲染） ---------- */
+  /* ---------- 渐进式数据刷新 ---------- */
+  async function refreshModules() {
+    try {
+      const mods = await api("/api/modules");
+      state.modules = mods.modules || [];
+      renderAllModulesViews();
+    } catch (_) {}
+  }
+
   async function loadAll() {
     const jobs = [
       api("/api/status").then((st) => {
         $("#tb-version").textContent = `v${st.version || "0.1.0"}`;
         state.hubParentDir = st.hubParentDir || "";
-        $("#status-root").textContent = `生态父目录：${state.hubParentDir}`;
+        renderSettings();
+      }),
+      api("/api/settings").then((cfg) => {
+        state.settings = {
+          defaultOpenMode: cfg.defaultOpenMode || "embedded",
+          sidebarCompact: Boolean(cfg.sidebarCompact),
+        };
+        applySidebarCompact();
+        renderSettings();
       }),
       api("/api/modules").then((mods) => {
         state.modules = mods.modules || [];
-        renderModules();
+        renderAllModulesViews();
       }),
       api("/api/tasks").then((tasks) => {
         state.tasks = tasks.tasks || [];
@@ -372,7 +589,7 @@
     }
   }
 
-  async function pollTasksAndRunning() {
+  async function pollTasks() {
     try {
       const prevActive = state.tasks.filter((t) => t.status === "running").length;
       const tRes = await api("/api/tasks");
@@ -380,97 +597,153 @@
       renderTasks();
       const nowActive = state.tasks.filter((t) => t.status === "running").length;
       if (prevActive > 0 && nowActive < prevActive) {
-        // 有任务完成，自动刷新模块与底库状态
         const [mods, dh] = await Promise.all([api("/api/modules"), api("/api/datahub")]);
         state.modules = mods.modules || [];
         state.datahub = dh;
-        renderModules();
+        renderAllModulesViews();
         renderDatahub();
       }
     } catch (_) {}
   }
 
+  /* ---------- 标签页右键菜单 ---------- */
+  function hideCtxMenu() {
+    $("#tab-ctx-menu").hidden = true;
+    state.ctxTabId = "";
+  }
+
+  function showCtxMenu(x, y, modId) {
+    state.ctxTabId = modId;
+    const menu = $("#tab-ctx-menu");
+    menu.hidden = false;
+    const mw = menu.offsetWidth || 168;
+    const mh = menu.offsetHeight || 140;
+    const left = Math.min(x, window.innerWidth - mw - 8);
+    const top = Math.min(y, window.innerHeight - mh - 8);
+    menu.style.left = `${Math.max(6, left)}px`;
+    menu.style.top = `${Math.max(6, top)}px`;
+  }
+
   /* ---------- 事件绑定 ---------- */
   function bindEvents() {
-    $$(".nav-item").forEach((btn) => {
-      btn.addEventListener("click", () => switchView(btn.dataset.view));
-    });
-    $("#pill-datahub").addEventListener("click", () => switchView("datahub"));
-    $("#pill-mirror").addEventListener("click", () => switchView("mirrors"));
-
-    $("#filter-bar").addEventListener("click", (e) => {
-      const chip = e.target.closest(".chip");
-      if (!chip) return;
-      state.filter = chip.dataset.filter;
-      $$("#filter-bar .chip").forEach((c) => c.classList.toggle("active", c === chip));
-      renderModules();
-    });
-
     // 窗口三键
     $("#win-min").addEventListener("click", () => window.pywebview?.api?.minimize());
     $("#win-max").addEventListener("click", () => window.pywebview?.api?.toggle_maximize());
     $("#win-close").addEventListener("click", () => window.pywebview?.api?.close());
 
-    $("#btn-open-hub").addEventListener("click", async () => {
-      await api("/api/open-dir", { method: "POST", body: { path: state.hubParentDir } }).catch((e) => toast(e.message, "err"));
+    // 侧边栏导航 & 折叠切换
+    $$(".nav-item").forEach((btn) => {
+      btn.addEventListener("click", () => switchView(btn.dataset.view));
     });
-    $("#btn-open-datadir").addEventListener("click", async () => {
-      const p = state.datahub?.dataDir || state.datahub?.dataRoot || state.hubParentDir;
-      await api("/api/open-dir", { method: "POST", body: { path: p } }).catch((e) => toast(e.message, "err"));
+    $("#btn-toggle-sidebar").addEventListener("click", async () => {
+      const next = !state.settings.sidebarCompact;
+      state.settings.sidebarCompact = next;
+      applySidebarCompact();
+      api("/api/settings", { method: "POST", body: { sidebarCompact: next } }).catch(() => {});
     });
-    $("#btn-set-dataroot").addEventListener("click", async () => {
-      let folder = "";
-      if (window.pywebview?.api?.pick_folder) {
-        folder = await window.pywebview.api.pick_folder();
-      } else {
-        folder = window.prompt("请输入生态共享数据目录路径（建议非 C 盘，如 D:\\StarRailHubData）：", state.datahub?.dataRoot || "") || "";
+
+    // 顶栏标签页：点击切换、点 × 关闭、中键关闭、右键菜单
+    const strip = $("#tab-strip");
+    strip.addEventListener("click", (e) => {
+      const closeBtn = e.target.closest("[data-tab-close]");
+      if (closeBtn) {
+        e.stopPropagation();
+        closeEmbedded(closeBtn.dataset.tabClose);
+        return;
       }
-      if (!folder) return;
-      try {
-        state.datahub = await api("/api/datahub/set-root", { method: "POST", body: { dataRoot: folder } });
-        renderDatahub();
-        toast("已更新 bootstrap.json 共享数据目录", "ok");
-      } catch (e) {
-        toast(e.message, "err");
+      const tab = e.target.closest("[data-tab-id]");
+      if (tab) {
+        switchView("embed", tab.dataset.tabId);
+      }
+    });
+    strip.addEventListener("auxclick", (e) => {
+      if (e.button !== 1) return;
+      const tab = e.target.closest("[data-tab-id]");
+      if (tab) {
+        e.preventDefault();
+        closeEmbedded(tab.dataset.tabId);
+      }
+    });
+    strip.addEventListener("contextmenu", (e) => {
+      const tab = e.target.closest("[data-tab-id]");
+      if (!tab) return;
+      e.preventDefault();
+      showCtxMenu(e.clientX, e.clientY, tab.dataset.tabId);
+    });
+
+    $("#tab-ctx-menu").addEventListener("click", (e) => {
+      const item = e.target.closest("[data-ctx]");
+      if (!item || !state.ctxTabId) return;
+      const mid = state.ctxTabId;
+      const act = item.dataset.ctx;
+      hideCtxMenu();
+      if (act === "popout") popoutModule(mid);
+      else if (act === "reload") {
+        const entry = state.embeddedFrames[mid];
+        if (entry) entry.frameEl.src = entry.url;
+      } else if (act === "close") closeEmbedded(mid);
+      else if (act === "close-others") closeOtherTabs(mid);
+    });
+    document.addEventListener("click", hideCtxMenu);
+    window.addEventListener("blur", hideCtxMenu);
+
+    // 顶栏右侧快捷按钮（刷新 & 弹出独立窗口）
+    $("#btn-embed-reload").addEventListener("click", () => {
+      const entry = state.embeddedFrames[state.activeEmbedId];
+      if (entry) entry.frameEl.src = entry.url;
+    });
+    $("#btn-embed-popout").addEventListener("click", () => {
+      if (state.activeEmbedId) popoutModule(state.activeEmbedId);
+    });
+
+    // 我的模块：大图标磁贴点击启动 / 右上角 ↗ 弹出独立窗口
+    $("#launcher-grid").addEventListener("click", (e) => {
+      const pop = e.target.closest("[data-tile-popout]");
+      if (pop) {
+        e.stopPropagation();
+        popoutModule(pop.dataset.tilePopout);
+        return;
+      }
+      const tile = e.target.closest("[data-tile-open]");
+      if (tile) {
+        openModule(tile.dataset.tileOpen);
       }
     });
 
-    const doCheckUpdates = async () => {
-      setStatusMsg("正在查询 GitHub 最新 Release…");
+    // 模块商店筛选 & 列表操作
+    $("#filter-bar").addEventListener("click", (e) => {
+      const chip = e.target.closest(".chip");
+      if (!chip) return;
+      state.filter = chip.dataset.filter;
+      $$("#filter-bar .chip").forEach((c) => c.classList.toggle("active", c === chip));
+      renderStore();
+    });
+
+    $("#btn-refresh-modules").addEventListener("click", refreshModules);
+    $("#btn-check-all").addEventListener("click", async () => {
       try {
         await api("/api/modules/check-updates", { method: "POST" });
-        const mods = await api("/api/modules");
-        state.modules = mods.modules || [];
-        renderModules();
-        toast("已完成全部模块版本检查", "ok");
-        setStatusMsg("版本检查完成");
+        await refreshModules();
+        toast("已完成版本检查", "ok");
       } catch (e) {
         toast(e.message, "err");
-        setStatusMsg("版本检查失败");
       }
-    };
-    $("#btn-check-updates").addEventListener("click", doCheckUpdates);
-    $("#btn-check-all").addEventListener("click", doCheckUpdates);
-    $("#btn-refresh-modules").addEventListener("click", loadAll);
-    $("#btn-refresh-datahub").addEventListener("click", loadAll);
+    });
 
-    // 模块卡片动作
-    $("#module-grid").addEventListener("click", async (e) => {
+    $("#store-list").addEventListener("click", async (e) => {
       const btn = e.target.closest("button[data-act]");
       if (!btn || btn.disabled) return;
       const act = btn.dataset.act;
       const id = btn.dataset.id;
 
       try {
-        if (act === "launch") {
-          const res = await api(`/api/modules/${id}/launch`, { method: "POST" });
-          toast(res.mode === "focused" ? "已前置运行中的窗口" : "已启动模块程序", "ok");
-          setTimeout(loadAll, 1200);
+        if (act === "open") {
+          await openModule(id);
         } else if (act === "install") {
           await api(`/api/modules/${id}/install`, { method: "POST" });
-          toast("已加入下载安装队列", "ok");
+          toast("已加入下载队列", "ok");
           switchView("tasks");
-          pollTasksAndRunning();
+          pollTasks();
         } else if (act === "open-dir") {
           await api("/api/open-dir", { method: "POST", body: { path: btn.dataset.path } });
         } else if (act === "import") {
@@ -481,12 +754,14 @@
             zipPath = window.prompt("请输入本地模块 .zip 文件完整路径：") || "";
           }
           if (!zipPath) return;
-          setStatusMsg(`正在导入本地包 ${id}…`);
           const res = await api(`/api/modules/${id}/import`, { method: "POST", body: { zipPath } });
-          toast(`导入成功：${res.name} v${res.version}（${res.files} 个文件）`, "ok");
+          toast(`导入成功：${res.name} v${res.version}`, "ok");
           loadAll();
         } else if (act === "uninstall") {
           if (!window.confirm(`确认卸载模块「${id}」？此操作会删除其安装目录。`)) return;
+          if (state.embeddedFrames[id]) {
+            await closeEmbedded(id);
+          }
           await api(`/api/modules/${id}`, { method: "DELETE" });
           toast(`已卸载模块 ${id}`, "ok");
           loadAll();
@@ -501,61 +776,104 @@
       const cbtn = e.target.closest("button[data-cancel-task]");
       if (cbtn) {
         await api(`/api/tasks/${cbtn.dataset.cancelTask}/cancel`, { method: "POST" }).catch((err) => toast(err.message, "err"));
-        pollTasksAndRunning();
+        pollTasks();
         return;
       }
       const rbtn = e.target.closest("button[data-retry-mod]");
       if (rbtn) {
         await api(`/api/modules/${rbtn.dataset.retryMod}/install`, { method: "POST" }).catch((err) => toast(err.message, "err"));
-        pollTasksAndRunning();
+        pollTasks();
       }
     });
 
-    // 镜像测速与选择
-    $("#btn-probe-mirrors").addEventListener("click", async () => {
-      setStatusMsg("正在并发测速全部镜像源…");
+    // 共享数据页按钮
+    $("#btn-refresh-datahub").addEventListener("click", async () => {
+      state.datahub = await api("/api/datahub");
+      renderDatahub();
+      toast("已刷新共享数据状态", "ok");
+    });
+    $("#btn-open-datadir").addEventListener("click", async () => {
+      const p = state.datahub?.dataDir || state.datahub?.dataRoot || state.hubParentDir;
+      await api("/api/open-dir", { method: "POST", body: { path: p } }).catch((e) => toast(e.message, "err"));
+    });
+    $("#btn-set-dataroot").addEventListener("click", async () => {
+      let folder = "";
+      if (window.pywebview?.api?.pick_folder) {
+        folder = await window.pywebview.api.pick_folder();
+      } else {
+        folder = window.prompt("请输入生态共享数据目录路径（建议非 C 盘）：", state.datahub?.dataRoot || "") || "";
+      }
+      if (!folder) return;
       try {
-        state.mirrors = await api("/api/mirrors/probe", { method: "POST" });
-        renderMirrors();
-        toast("镜像并发测速完成", "ok");
-        setStatusMsg("镜像测速完成");
+        state.datahub = await api("/api/datahub/set-root", { method: "POST", body: { dataRoot: folder } });
+        renderDatahub();
+        toast("已更新共享数据目录", "ok");
       } catch (e) {
         toast(e.message, "err");
       }
     });
 
+    // 设置页：默认打开方式
+    $("#open-mode-cards").addEventListener("click", async (e) => {
+      const card = e.target.closest("[data-open-mode]");
+      if (!card) return;
+      const mode = card.dataset.openMode;
+      try {
+        state.settings = {
+          ...state.settings,
+          ...(await api("/api/settings", { method: "POST", body: { defaultOpenMode: mode } })),
+        };
+        renderSettings();
+        toast(mode === "embedded" ? "已设为默认内嵌标签页" : "已设为默认独立窗口打开", "ok");
+      } catch (err) {
+        toast(err.message, "err");
+      }
+    });
+
+    // 设置页：镜像测速与选择
+    $("#btn-probe-mirrors").addEventListener("click", async () => {
+      try {
+        state.mirrors = await api("/api/mirrors/probe", { method: "POST" });
+        renderMirrors();
+        toast("镜像测速完成", "ok");
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    });
     $("#btn-mirror-auto").addEventListener("click", async () => {
       state.mirrors = await api("/api/mirrors/select", { method: "POST", body: { id: "auto" } });
       renderMirrors();
-      toast("已切换为自动选优模式", "ok");
+      toast("已恢复自动选优", "ok");
     });
-
     $("#btn-refresh-mirror-cfg").addEventListener("click", async () => {
       try {
         state.mirrors = await api("/api/mirrors/refresh", { method: "POST" });
         renderMirrors();
-        toast("镜像表已热更新", "ok");
+        toast("镜像表已更新", "ok");
       } catch (e) {
         toast(e.message, "err");
       }
     });
-
     $("#mirror-tbody").addEventListener("click", async (e) => {
       const btn = e.target.closest("button[data-select-mirror]");
       if (!btn) return;
       state.mirrors = await api("/api/mirrors/select", { method: "POST", body: { id: btn.dataset.selectMirror } });
       renderMirrors();
-      toast(`已锁定镜像源：${btn.dataset.selectMirror}`, "ok");
+      toast(`已锁定节点：${btn.dataset.selectMirror}`, "ok");
+    });
+
+    $("#btn-open-hub").addEventListener("click", async () => {
+      await api("/api/open-dir", { method: "POST", body: { path: state.hubParentDir } }).catch((e) => toast(e.message, "err"));
     });
   }
 
   bindEvents();
   loadAll();
-  setInterval(pollTasksAndRunning, 1000);
+  setInterval(pollTasks, 1200);
   setInterval(async () => {
+    if (state.view !== "settings") return;
     try {
-      const mir = await api("/api/mirrors");
-      state.mirrors = mir;
+      state.mirrors = await api("/api/mirrors");
       renderMirrors();
     } catch (_) {}
   }, 8000);

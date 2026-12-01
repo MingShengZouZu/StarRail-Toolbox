@@ -39,6 +39,7 @@ def test_launch_elevated_fallback_on_winerror_740(tmp_path, monkeypatch):
             called.update({"op": op, "file": file, "directory": directory})
             return 42
 
+    monkeypatch.setattr(launcher, "probe_module_running", lambda *a, **kw: {"running": False, "port": 0})
     monkeypatch.setattr(launcher.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(launcher.ctypes, "windll", types.SimpleNamespace(shell32=FakeShell32()), raising=False)
 

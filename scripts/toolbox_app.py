@@ -31,7 +31,7 @@ if not getattr(sys, "frozen", False):
 from core.datahub import get_datahub_status
 from core.downloader import TaskManager
 from core.installer import install_from_github, install_from_zip, uninstall_module
-from core.launcher import launch_module, probe_all_running
+from core.launcher import EmbeddedManager, launch_module, probe_all_running
 from core.mirrors import MirrorManager
 from core.paths import (
     get_app_dir,
@@ -51,18 +51,20 @@ from core.services import (
 )
 from core.registry import (
     fetch_latest_release,
+    find_module_icon,
     is_valid_id,
     list_modules,
     read_registry,
     read_toolbox_manifest,
 )
+from core.settings import load_settings, record_module_usage, save_settings
 
 WINDOW_TITLE = "星穹统一工具箱 - StarRail-Toolbox"
 SERVER_NAME = "toolbox_app.py"
 DEFAULT_PORT = 8730
-WIN_WIDTH = 1060
-WIN_HEIGHT = 700
-WIN_MIN_SIZE = (840, 580)
+WIN_WIDTH = 1180
+WIN_HEIGHT = 760
+WIN_MIN_SIZE = (900, 620)
 BG_COLOR = "#0b0f1a"
 
 MIME = {
@@ -306,6 +308,7 @@ class ToolboxState:
         self.manifest = read_toolbox_manifest(self.app_dir)
         self.mirrors = MirrorManager(app_dir=app_dir)
         self.tasks = TaskManager()
+        self.embedded = EmbeddedManager()
         self._ver_lock = threading.Lock()
         self._remote_versions: dict[str, dict] = {}
         self.win_ref: list = [None]
@@ -449,7 +452,14 @@ def create_http_server(port: int, state: ToolboxState, web_dir: str):
                     running_map=running,
                     remote_versions=state.get_remote_versions(),
                 )
+                emb_set = set(state.embedded.list_embedded())
+                for m in mods:
+                    m["embedded"] = m["id"] in emb_set
                 self._send_json(200, {"ok": True, "modules": mods})
+                return
+
+            if path == "/api/settings":
+                self._send_json(200, {"ok": True, **load_settings()})
                 return
 
             if path == "/api/tasks":
@@ -462,6 +472,17 @@ def create_http_server(port: int, state: ToolboxState, web_dir: str):
 
             if path == "/api/datahub":
                 self._send_json(200, {"ok": True, **get_datahub_status(state.app_dir)})
+                return
+
+            parts_get = [p for p in path.split("/") if p]
+            if len(parts_get) == 4 and parts_get[0] == "api" and parts_get[1] == "modules" and parts_get[3] == "icon":
+                ctype, raw = find_module_icon(parts_get[2], app_dir=state.app_dir)
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
                 return
 
             # 静态前端文件
@@ -523,6 +544,11 @@ def create_http_server(port: int, state: ToolboxState, web_dir: str):
                     self._send_json(200, {"ok": True, "bootstrap": bs, **get_datahub_status(state.app_dir)})
                     return
 
+                if path == "/api/settings":
+                    updated = save_settings(body)
+                    self._send_json(200, {"ok": True, **updated})
+                    return
+
                 if path == "/api/open-dir":
                     target = str(body.get("path") or "").strip() or get_hub_parent_dir(state.app_dir)
                     ok = _open_folder_in_explorer(target)
@@ -544,6 +570,20 @@ def create_http_server(port: int, state: ToolboxState, web_dir: str):
                         return
                     if action == "launch":
                         res = launch_module(mod_id, payload=body.get("payload"), app_dir=state.app_dir)
+                        record_module_usage(mod_id)
+                        self._send_json(200, res)
+                        return
+                    if action == "embed":
+                        res = state.embedded.open_embedded(mod_id, app_dir=state.app_dir)
+                        record_module_usage(mod_id)
+                        self._send_json(200, res)
+                        return
+                    if action == "close-embed":
+                        res = state.embedded.close_embedded(mod_id)
+                        self._send_json(200, res)
+                        return
+                    if action == "popout":
+                        res = state.embedded.popout_module(mod_id, app_dir=state.app_dir)
                         self._send_json(200, res)
                         return
 
@@ -744,6 +784,7 @@ def main(argv=None) -> int:
     finally:
         if probe_timer is not None:
             probe_timer.cancel()
+        state.embedded.shutdown_all()
         unregister_service("toolbox")
         try:
             httpd.shutdown()
