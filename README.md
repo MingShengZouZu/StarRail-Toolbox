@@ -123,7 +123,7 @@ flowchart LR
 | **StarRailOCR** | [MingShengZouZu/StarRailOCR](https://github.com/MingShengZouZu/StarRailOCR) | 零点击离线背包材料与开拓力 / 燃料 OCR 识别工具 | `127.0.0.1:8733` |
 | **StarRailCore** | `MingShengZouZu/StarRailCore`（拆分规划中） | 0 号纯数据与分层素材底库（`core-meta` / `icons-common` / `art-hd`） | 无（纯数据包） |
 
-> 完整的生态边界、共享目录规范、内嵌宿主协议与发版资产标准请参阅：[docs/ECOSYSTEM-SPEC.md](docs/ECOSYSTEM-SPEC.md)。
+> 完整的生态边界、共享目录规范、内嵌宿主协议与发版资产标准请参阅：[docs/CONTRACT.md](docs/CONTRACT.md)。
 
 ---
 
@@ -153,7 +153,7 @@ python scripts/build_exe.py --release-zips
 
 ### 子模块接入内嵌协议要点
 
-如需将新模块接入工具箱的多标签内嵌工作台，只需满足 3 项轻量约定（详见 [ECOSYSTEM-SPEC.md](docs/ECOSYSTEM-SPEC.md) 第 5 节）：
+如需将新模块接入工具箱的多标签内嵌工作台，只需满足 3 项轻量约定（详见 [CONTRACT.md](docs/CONTRACT.md) 第 5 节）：
 1. **支持 `--no-gui` 参数**：仅启动本地 HTTP 服务并注册 `services.json`，不弹出独立窗口；
 2. **嵌入态标题栏自隐藏**：前端检测 `?embedded=1` 或 `window.self !== window.top` 时为 `<html>` 添加 `sr-embedded` 类，隐藏自绘标题栏与窗口三键；
 3. **探活与声明**：提供 `GET /api/status` 探活接口，并在 `module.json` 中声明 `"supportsEmbed": true`。
@@ -187,7 +187,7 @@ StarRail-Toolbox/
 │  ├─ index.html / style.css / app.js   深空星轨多标签前端工作台
 │  └─ assets/                 应用图标（app.ico / app.svg）与界面预览图
 ├─ docs/
-│  └─ ECOSYSTEM-SPEC.md       StarRailHub 全生态架构与 StarRailCore 数据对接规范（v2.1）
+│  └─ CONTRACT.md       StarRailHub 全生态架构与 StarRailCore 数据对接规范（v2.1）
 └─ tests/                     pytest 自动化测试套件
 ```
 
