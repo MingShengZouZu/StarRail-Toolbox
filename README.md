@@ -187,7 +187,7 @@ StarRail-Toolbox/
 │  ├─ index.html / style.css / app.js   深空星轨多标签前端工作台
 │  └─ assets/                 应用图标（app.ico / app.svg）与界面预览图
 ├─ docs/
-│  └─ ECOSYSTEM-SPEC.md       StarRailHub 全生态架构与共享数据规范（v1.1）
+│  └─ ECOSYSTEM-SPEC.md       StarRailHub 全生态架构与 StarRailCore 数据对接规范（v2.1）
 └─ tests/                     pytest 自动化测试套件
 ```
 

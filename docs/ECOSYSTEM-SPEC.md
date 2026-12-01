@@ -1,87 +1,114 @@
-# StarRailHub 生态架构与共享数据规范（v1.1）
+# StarRailHub 生态架构与 StarRailCore 数据对接规范（v2.1）
 
-> 本文档定义 `StarRailHub` 全生态（`StarRail-Toolbox`、`StarRailCore`、`StarRail-MagicData`、`StarRail-Calc`、`StarRailOCR` 及未来任意独立模块）的**模块化边界、0 号纯数据底库协议、轻 Core 机制、用户自选数据目录规范、Toolbox 内嵌宿主协议与发版契约**。可直接同步至各独立仓库作为统一开发基准。
+> 本文档是 `StarRailHub` 全生态（`StarRailCore`、`StarRail-Toolbox`、`StarRail-MagicData`、`StarRail-Calc`、`StarRailOCR` 及未来任意独立模块）的**统一架构与接口契约**，合并了生态模块化治理、共享数据目录、**0 号纯数据底库 `StarRailCore` 三层分包协议**、轻 Hub 协议、**Toolbox 多标签内嵌宿主协议**与发版规范。可直接同步至各独立仓库作为开发与发版基准。
+
+---
+
+## 0. 命名总表（防混淆速查）
+
+生态演进过程中出现过多个相近名称，后续**所有新代码、配置与文档**统一按本表严格区分：
+
+| 名称 | 真正含义 | 实际出现位置 | 使用规范 |
+|---|---|---|---|
+| **`StarRailHub`** | **整个生态的总品牌名**（不是某个独立 EXE） | `%LOCALAPPDATA%\StarRailHub\bootstrap.json`、`STARRAIL_HUB_HOME`、生态级文档 | 仅用于生态总称与 C 盘引导目录 |
+| **`<dataRoot>`**（默认建议名 `StarRailHubData`） | **用户自选的本机共享总目录**（内含 `data/`、`user/`、`cache/`、`logs/`、`apps/`） | `bootstrap.json` 中的 `dataRoot` 字段（如 `D:\StarRailHubData`） | 代码中**一律读取 `<dataRoot>`**，绝不写死 `StarRailHubData`；`StarRailHubData` 仅作首次引导的默认文件夹建议名 |
+| **`StarRailCore`** | **0 号纯数据底库**（纯数据与分包素材仓，无前端/EXE） | GitHub 仓库 `MingShengZouZu/StarRailCore`、Release 三层包、`schema: "starrail-core-v1"`，落盘至 `<dataRoot>/data/` | 统一指代底库仓库与底库数据包（取代旧规划名 `StarRail-DataHub`） |
+| **`StarRail-MagicData`** | **视觉图鉴前端应用**（纯观察表现层） | GitHub 仓库 `MingShengZouZu/StarRail-MagicData`、模块 `id: "magicdata"` | 统一指代视觉图鉴应用，不再兼指底层数据库 |
+| **`StarRail-Calc`** | **独立养成计算器应用** | GitHub 仓库 `MingShengZouZu/StarRail-Calc`、模块 `id: "calc"` | 统一指代养成计算器 |
+| **`StarRailOCR`** | **独立背包与开拓力 OCR 应用** | GitHub 仓库 `MingShengZouZu/StarRailOCR`、模块 `id: "ocr"` | 统一指代背包与体力 OCR 识别工具 |
+| **`StarRail-Toolbox`** | **可选模块管家与多标签工作台** | 模块商店、装卸更新、`StarRailCore` 分包调度与多标签内嵌托管 | 统一指代模块管家 |
+| **`StarRailData` / `starrail_data`** | **历史旧名**（拆分前 MagicData 的旧包前缀与旧 Python 包目录） | 仅残留在 MagicData 现有发行包名 `StarRailData-*-release.zip` 与内部 `starrail_data/hub.py` | **禁止用于新模块/新接口命名**；新文档与对话中不再用 `StarRailData` 指代底库或图鉴 |
+
+> **一句话记忆**：品牌叫 **`StarRailHub`**，用户数据盘根目录叫 **`<dataRoot>`**（默认建议叫 `StarRailHubData`），0 号纯数据底库叫 **`StarRailCore`**（落盘在 `<dataRoot>/data/`），视觉图鉴叫 **`StarRail-MagicData`**，历史旧名 **`StarRailData`** 仅作兼容不再新增使用。
 
 ---
 
 ## 1. 生态定位与职责边界（彻底单向解耦）
 
 ```text
-               ┌──────────────────────────────────────┐
-               │           StarRail-Toolbox           │  ← 唯一模块管家与可选工作台（:8730）
-               │  商店 / 多源下载 / 安装卸载 / 多标签内嵌 │    负责模块治理、底库同步与统一启动
-               └──────┬───────────┬───────────┬───────┘
-                      │ 管理/托管  │ 管理/托管  │ 管理/托管
-                      ▼           ▼           ▼
-       ┌────────────────┐ ┌──────────────┐ ┌──────────────┐
-       │StarRail-MagicData│ │StarRail-Calc │ │ StarRailOCR  │ ← 平等的独立子应用
-       │   视觉图鉴端    │ │  养成计算器   │ │ 背包/体力OCR │   (:8731 / :8732 / :8733)
-       └────────┬───────┘ └──────┬───────┘ └──────┬───────┘
-                └────────────────┼────────────────┘
-                                 ▼ 只读消费 / 按需拉取
-               ┌──────────────────────────────────────┐
-               │        0 号纯数据底库：StarRailCore     │  ← 独立纯数据仓库（无 GUI / 无常驻端口）
-               │   core-meta / icons-common / art-hd  │    落盘至 <dataRoot>/data/
-               └──────────────────────────────────────┘
-                                 │
-                                 ▼
-               ┌──────────────────────────────────────┐
-               │   StarRailHub Core（轻库 + 共享目录）  │
-               │  bootstrap.json → <用户自选 dataRoot> │
-               └──────────────────────────────────────┘
+                    ┌───────────────────────────────────────┐
+                    │           StarRail-Toolbox            │  ← 可选模块管家与多标签工作台（:8730）
+                    │  注册表 / 商店 / 装卸 / 更新 / 多标签托管 │    调度应用与 StarRailCore 三层分包
+                    └──────┬────────────┬────────────┬──────┘
+                           │ 管理/托管   │ 管理/托管   │ 管理/托管
+                           ▼            ▼            ▼
+       ┌──────────────────────┐ ┌──────────────┐ ┌──────────────┐
+       │  StarRail-MagicData  │ │StarRail-Calc │ │ StarRailOCR  │ ← 平等的独立应用
+       │   纯视觉图鉴观察前端   │ │  养成计算器   │ │ 背包/体力OCR │   (:8731 / :8732 / :8733)
+       │（零内置数据 / 零计算） │ │              │ │              │
+       └───────────┬──────────┘ └──────┬───────┘ └──────┬───────┘
+                   │ 只读 data/ + 读写 user/             │
+                   └───────────────────┼────────────────┘
+                                       ▼
+             ┌─────────────────────────────────────────────────┐
+             │        <用户自选 dataRoot>（本机共享目录）         │
+             │  bootstrap.json 指针 + 轻 Hub 协议（无 Core.exe） │
+             │   ├── data/   ← 由 StarRailCore 三层分包落盘      │
+             │   ├── user/   ← 跨模块共享存档（库存/练度/设置）   │
+             │   └── cache/ logs/ services.json apps/          │
+             └────────────────────────▲────────────────────────┘
+                                      │ GitHub Releases（三层按需分包）
+             ┌────────────────────────┴────────────────────────┐
+             │     MingShengZouZu/StarRailCore（0 号纯数据底库）  │
+             │  上游抓取 → 清洗构建 → 55 项校验 → 三层分包发布    │
+             │       （无前端 / 无 GUI / 无 EXE / 无业务计算）    │
+             └─────────────────────────────────────────────────┘
 ```
 
 ### 核心原则
-1. **无强制中心宿主**：`StarRail-Toolbox`、`StarRail-MagicData`、`StarRail-Calc`、`StarRailOCR` 及未来新模块**全部是平等的独立应用**。用户哪怕只下载其中任意 1 个模块，也必须能 **100% 独立启动和使用**。
-2. **数据与程序彻底分离（0 号底库 `StarRailCore`）**：静态游戏数据与美术素材独立拆出至纯数据仓库 `MingShengZouZu/StarRailCore`，仅随游戏版本更新发版；全生态所有模块共享 `<dataRoot>/data/` 同一份底库，全机只下载一次。
-3. **MagicData 专注视觉图鉴**：`StarRail-MagicData` 剥离模块治理与底库唯一持有者负担，演进为轻量视觉图鉴与数据检视端（与 `Calc`、`OCR` 平级消费 `StarRailCore`，过渡期保留本地兜底兼容）。
-4. **Toolbox 接管治理与可选工作台**：`StarRail-Toolbox` 负责注册表管理、国内多源测速下载、增量更新、开发态 `.git` 保护，以及**独立子进程隔离的标签页内嵌宿主**（支持一键切换独立窗口）。
-5. **Core 极轻化（类 MAAFramework 依赖库模式）**：不要求用户单独安装 `Core.exe`；`starrail-core` 作为极轻的共享规范/库被各模块内置，配合本机共享目录实现零配置互通。
+1. **0 号纯数据底库独立（`StarRailCore`）**：`MingShengZouZu/StarRailCore` 是全生态唯一的游戏数据与素材生产/分发源头，**不含任何前端、GUI、EXE 或业务计算逻辑**；通过 GitHub Releases 发布三层按需分包与独立 `manifest.json`（Git 仓本身不存 77 MB+ 大图与压缩包）。
+2. **表现层与业务层彻底纯净**：
+   - `StarRail-MagicData` 是**纯粹的视觉图鉴观察前端与桌面壳**（专注视觉呈现与准确数据查询观看，不内置游戏数据/立绘素材，不含模块管理与养成计算逻辑）。
+   - `StarRail-Calc`（养成计算器）、`StarRailOCR`（背包与体力 OCR）及未来新模块各自专注单一业务领域。
+3. **无强制中心宿主**：所有桌面应用都是平等的独立应用，用户只安装其中任意 1 个模块也必须能 **100% 独立运行**。
+4. **Toolbox 统一治理与可选工作台**：声明式注册表、国内多源测速下载、本地 ZIP 导入、`.git` 开发仓防误删保护、三层底库分包按需调度、以及**独立子进程隔离的多标签页内嵌托管**，全部归属 `StarRail-Toolbox`。
+5. **轻 Hub 协议层（无 `Core.exe`）**：不需要用户安装额外常驻底座程序；路径定位、存档原子读写与服务发现由各模块内置的轻量 `hub` 协议代码（~9 KB 级别，跨语言按同一 JSON Schema 实现）完成。
 
 ### 全生态标准端口与角色分配
 
 | 模块 ID | 仓库名 | 角色 | 类型 | 默认本地端口 |
 |---|---|---|---|---|
-| `toolbox` | `MingShengZouZu/StarRail-Toolbox` | 统一模块管家 / 下载器 / 多标签工作台 | `standalone-app` | `127.0.0.1:8730` |
+| `toolbox` | `MingShengZouZu/StarRail-Toolbox` | 统一模块管家 / 多源下载器 / 多标签工作台 | `standalone-app` | `127.0.0.1:8730` |
 | `core` | `MingShengZouZu/StarRailCore` | 0 号纯数据与分层素材底库 | `data-pack` | 无（`0`） |
-| `magicdata` | `MingShengZouZu/StarRail-MagicData` | 离线视觉图鉴与数据检视端 | `standalone-app` | `127.0.0.1:8731` |
+| `magicdata` | `MingShengZouZu/StarRail-MagicData` | 纯视觉图鉴观察前端 | `standalone-app` | `127.0.0.1:8731` |
 | `calc` | `MingShengZouZu/StarRail-Calc` | 独立养成计算与刷取规划工作台 | `standalone-app` | `127.0.0.1:8732` |
 | `ocr` | `MingShengZouZu/StarRailOCR` | 零点击背包材料与开拓力 OCR 识别工具 | `standalone-app` | `127.0.0.1:8733` |
 
 ---
 
-## 2. 统一数据与缓存目录规范（借鉴胡桃工具箱）
+## 2. 统一数据与缓存目录规范
 
-### 2.1 C 盘“门牌号”指针文件（唯一固定路径）
-所有模块启动时，按以下固定优先级定位生态总数据目录 `<dataRoot>`：
+### 2.1 C 盘“门牌号”指针与定位优先级
+所有模块启动时，按以下固定优先级定位生态总目录 `<dataRoot>` 与底库数据目录 `<dataDir>`：
 
-1. **环境变量**：`STARRAIL_HUB_HOME`（若存在且非空，最高优先级，便于开发/测试隔离）
-2. **门牌号指针文件**：`%LOCALAPPDATA%\StarRailHub\bootstrap.json`
+1. **环境变量 `STARRAIL_DATA_DIR`**（仅覆盖底库数据目录 `<dataDir>`，最高优先级，便于开发/测试指定底库）
+2. **环境变量 `STARRAIL_HUB_HOME`**（覆盖生态总目录 `<dataRoot>`，此时 `<dataDir> = <STARRAIL_HUB_HOME>/data`）
+3. **门牌号指针文件**：`%LOCALAPPDATA%\StarRailHub\bootstrap.json`
    ```json
    {
      "schema": "starrail-hub-bootstrap-v1",
      "dataRoot": "D:\\StarRailHubData"
    }
    ```
-3. **首次引导回退**：若未配置 `bootstrap.json`，首次启动引导用户选择目录（默认建议非 C 盘目录），确认后写入 `bootstrap.json`。
+   此时 `<dataDir> = <dataRoot>/data`。
+4. **首次引导（全局只弹一次）**：若未配置 `bootstrap.json`，由首个启动的模块弹出目录选择引导（默认建议非 C 盘目录），确认后写入 `bootstrap.json`；后续安装或启动其他任何模块均静默读取，不再重复询问。
 
-> **设计收益**：
-> - 无论各模块解压在哪个盘或文件夹，只需读取 ~100 字节的 `bootstrap.json` 即可瞬间共享同一份底库与用户存档。
-> - **首次引导全局只弹一次**：谁先启动谁引导，后续模块静默读取。
-> - **不污染 C 盘**：99.9% 的体积（底库素材、WebView2 缓存、存档、日志）全部落在 `<dataRoot>`；C 盘仅留 `bootstrap.json` 及必要时的 `pythonnet_rt`（~500 KB，仅程序路径含中文时生成）。
+> **设计收益**：无论各模块解压在哪个盘符，所有工具仅凭 ~100 字节的 `bootstrap.json` 即可零配置共享同一份底库与存档；C 盘仅留 `bootstrap.json` 与必要时的 `pythonnet_rt`（~500 KB），99.9% 体积落在用户自选盘。
 
 ### 2.2 `<dataRoot>` 内部标准目录树
 ```text
 <dataRoot>/                          # 例如 D:\StarRailHubData
-├── data/                            # 0 号共享底库（由 StarRailCore 分包落盘）
-│   ├── manifest.json                # 底库版本清单与各分包校验元数据（starrail-core-v1）
-│   ├── data.json                    # 全量角色/光锥/材料/遗器/行迹/配装/曲线
-│   ├── data.js                      # 兼容前端直接脚本加载（可选）
-│   ├── srdata.js                    # 兼容工具辅助层（可选）
-│   └── assets/                      # 共享图标与立绘素材
-│       ├── icons/                   # icons-common.zip（64px/128px 材料/头像/小图标）
-│       └── art/                     # art-hd.zip（高清角色立绘/光锥卡面/背景图，按需下载）
-├── user/                            # 共享用户动态存档（独立于任何模块本体，卸载重装不丢数据）
+├── data/                            # 共享只读底库（由 StarRailCore 三层分包落盘）
+│   ├── manifest.json                # 顶层清单（Toolbox 校验后独立原子写入）
+│   ├── data.json                    # [core-meta] 全量角色/光锥/材料/遗器/配装/曲线
+│   ├── data.js                      # [core-meta] window.SR_DATA = {...};
+│   ├── trace-data.js                # [core-meta] window.SR_TRACE = {...};
+│   ├── srdata.js                    # [core-meta] UMD 无依赖只读查询 SDK
+│   └── assets/
+│       ├── icon/                    # [icons-common] 128×128 通用图标 PNG（含 path 64/512px）
+│       ├── image/                   # [art-hd] 高清立绘/半身像/光锥卡面 WebP
+│       └── bg/                      # [art-hd] starfield.png
+├── user/                            # 共享用户动态存档（独立于任何应用，卸载重装不丢）
 │   ├── inventory.json               # 背包材料库存 + 体力（Calc / OCR / 未来模块共享）
 │   ├── owned.json                   # 已拥有角色与练度配置
 │   └── settings.json                # 生态级偏好设置
@@ -95,79 +122,77 @@
 │   ├── magicdata.log
 │   ├── calc.log
 │   └── ocr.log
-└── services.json                    # 运行时服务发现表（记录活跃模块端口/PID/版本）
+├── services.json                    # 运行时服务发现表（活跃模块 URL/PID/版本）
+└── apps/                            # （可选）Toolbox 默认模块安装根目录
+    └── <dirName>/
 ```
-
-> 若通过 `StarRail-Toolbox` 下载安装模块，模块程序本体可默认存放在平级目录或 `<dataRoot>/apps/<dirName>/`。
 
 ---
 
-## 3. 0 号纯数据底库规范（`StarRailCore`）
+## 3. `StarRailCore` 三层按需分包与校验协议
 
-仓库地址：`MingShengZouZu/StarRailCore`（取代早期规划名 `StarRail-DataHub`）。
+### 3.1 Release 资产清单（`MingShengZouZu/StarRailCore`）
+每次发布 GitHub Release（Tag `v<version>`）固定产出 **7 个资产**（3 个 `.zip` + 3 个同名 `.sha256` + 1 个独立 `manifest.json`）：
 
-### 3.1 三层按需分包模型
-为避免轻量工具（如 `Calc`、`OCR`）被迫下载数百 MB 高清立绘，底库按体积与消费场景拆为 3 个独立 Release 压缩包，均落盘并合并至 `<dataRoot>/data/`：
+| 资产名 | 分包 ID | 受众 | 包内相对路径（直接解压至 `<dataRoot>/data/`） | 体积参考 |
+|---|---|---|---|---:|
+| `core-meta.zip` | `core-meta` | **全生态必装** | `data.json`, `data.js`, `trace-data.js`, `srdata.js` | ~0.3 MB |
+| `icons-common.zip` | `icons-common` | Calc + OCR + 图鉴列表 | `assets/icon/{character,item,light_cone,relic,skill,property,path}/**` | ~6.1 MB |
+| `art-hd.zip` | `art-hd` | 仅视觉图鉴按需下载 | `assets/image/{character_portrait,character_preview,light_cone_portrait,light_cone_preview}/**`, `assets/bg/starfield.png` | ~70.6 MB |
+| `manifest.json` | — | 独立 Release 资产 | 直接落盘至 `<dataRoot>/data/manifest.json` | ~1 KB |
 
-| 分包标识 | Release 资产名 | 内容 | 典型体积 | 主要消费模块 |
-|---|---|---|---|---|
-| `core-meta` | `core-meta.zip` | `manifest.json`、`data.json`、`data.js`、`srdata.js` | 数 MB（必选） | 全生态所有模块 |
-| `icons-common` | `icons-common.zip` | 64px / 128px 材料图标、角色头像、光锥/遗器小图标 | 中等 | `Calc`、`OCR`、`MagicData` |
-| `art-hd` | `art-hd.zip` | 高清角色立绘、光锥卡面、背景与装饰大图 | 较大（按需） | `MagicData` 等视觉模块 |
+> **关键约束**：
+> - 三个分包的目录前缀严格互斥，任意顺序解压或单层升级都不会互相覆盖。
+> - `manifest.json` **不打入 `core-meta.zip`**，从根源避免哈希循环依赖。
+> - 应用私有资源（如 `app.ico`、README 截图、UI 样式）保留在各自应用仓，不进入 `StarRailCore`。
 
-> 每个分包发版时**必须同步上传对应的 `.sha256` 校验文件**（如 `core-meta.zip.sha256`），解压采用临时目录校验 + 原子替换，禁止在校验失败时污染现有底库。
-
-### 3.2 `<dataRoot>/data/manifest.json` 清单格式
+### 3.2 `manifest.json` 格式（`schema: "starrail-core-v1"`）
 ```json
 {
   "schema": "starrail-core-v1",
-  "version": "3.2.0-20261201",
-  "gameVersion": "3.2",
-  "updatedAt": "2026-12-01T08:00:00Z",
+  "version": "1.4.1",
+  "gameVersion": "2026-12-01 23:43:16",
+  "updatedAt": "2026-12-01T15:43:40Z",
   "packs": {
-    "core-meta": {
-      "version": "3.2.0-20261201",
-      "asset": "core-meta.zip",
-      "sha256": "<64-char-hex>",
-      "size": 3145728
-    },
-    "icons-common": {
-      "version": "3.2.0-20261201",
-      "asset": "icons-common.zip",
-      "sha256": "<64-char-hex>",
-      "size": 41943040
-    },
-    "art-hd": {
-      "version": "3.2.0-20261201",
-      "asset": "art-hd.zip",
-      "sha256": "<64-char-hex>",
-      "size": 262144000
-    }
+    "core-meta":    { "version": "1.4.1", "asset": "core-meta.zip",    "sha256": "<64-hex>", "size": 299232 },
+    "icons-common": { "version": "1.4.1", "asset": "icons-common.zip", "sha256": "<64-hex>", "size": 6340052 },
+    "art-hd":       { "version": "1.4.1", "asset": "art-hd.zip",       "sha256": "<64-hex>", "size": 74069767 }
   }
 }
 ```
-- **增量更新判定**：更新器比对远端 `manifest.json` 与本地 `<dataRoot>/data/manifest.json` 中各 `packs[name]` 的 `version` 与 `sha256`，仅重新下载发生变更且用户已订阅的分包。
-- **模块按需声明**：各业务模块可在 `module.json` 或注册表中通过 `"dataPacks": ["core-meta", "icons-common"]` 声明所需分包，Toolbox 安装模块时自动补齐缺失分包。
+同名 `.sha256` 文件遵循 GNU `sha256sum` 格式：`<64位小写hex>  <文件名>\n`。
+
+### 3.3 Toolbox 安装与增量更新标准流程
+1. 从 `MingShengZouZu/StarRailCore` 最新 Release 下载 `manifest.json` 至临时路径。
+2. 取当前已安装（或即将安装）模块的 `requires` 并集，得到目标分包集合。
+3. 比对本地 `<dataRoot>/data/manifest.json`：仅对**缺失**或 **`sha256` 变更**的分包执行下载。
+4. 下载完成后逐包校验 `size` 与 `sha256`；不匹配立即丢弃并报错。
+5. 将校验通过的 `.zip` 解压至 `<dataRoot>/data/`。
+6. 全部目标分包解压成功后，原子替换写入 `<dataRoot>/data/manifest.json`。
+
+### 3.4 数据文件消费格式速查
+| 文件 | 导出格式 | 适用场景 |
+|---|---|---|
+| `data.json` | UTF-8 JSON | Python / Node / Rust / HTTP 服务直接读取 |
+| `data.js` | `window.SR_DATA = {...};` | 浏览器 `<script>` 直接挂载 |
+| `trace-data.js` | `window.SR_TRACE = {...};` | 浏览器动态 `<script>` 懒加载行迹树 |
+| `srdata.js` | UMD（无外部依赖） | 浏览器 `window.SRData` / Node `module.exports` / AMD 只读查询 |
 
 ---
 
-## 4. 轻 Core（`starrail-core`）规范
+## 4. 轻 Hub 共享协议、运行时降级与性能约定
 
-`starrail-core` 是各模块共同遵循的轻量公共能力层，严禁塞入重型业务依赖（如 OCR 推理引擎、UI 框架）。
+### 4.1 必须实现的 4 项基础能力
+所有应用内置轻量 Hub 协议（严禁塞入 OCR 引擎、UI 框架或游戏数据副本），统一实现以下 4 项能力：
 
-### 4.1 必须包含的 4 项基础能力
-1. **目录定位器（Bootstrap Resolver）**
-   - 读取 `STARRAIL_HUB_HOME` → `%LOCALAPPDATA%\StarRailHub\bootstrap.json`。
-   - 提供 `get_data_root()`、`get_data_dir()`、`get_user_dir()`、`get_cache_dir(app_id)`、`get_log_path(app_id)`。
-2. **多级兜底数据加载链（保障单模块 100% 独立可用）**
-   任意业务模块读取 `data.json` 与共享图标时按以下优先级：
-   1. 环境变量 `STARRAIL_DATA_DIR`（显式覆盖，开发/调试优先）
-   2. 共享底库目录 `<dataRoot>/data/`（`StarRailCore` 标准落盘位置，**首选权威源**）
-   3. 本机运行中的 `MagicData` HTTP 服务（查 `services.json`，过渡期兼容）
-   4. 同级目录 `../StarRail-MagicData/web/`（兼容旧开发布局）
-   5. 模块自带最小兜底数据，或一键从 `StarRailCore` Release 拉取 `core-meta.zip` 写入 `<dataRoot>/data/`
-3. **共享用户存档读写（带乐观锁版本号 `rev`）**
-   - `inventory.json` 统一结构：
+1. **目录定位与分包状态检测**：按第 2.1 节解析 `<dataRoot>` 与 `<dataDir>`，检查 `manifest.json` 与三层分包就绪状态。
+2. **底库读取与降级链**：
+   - 优先读取 `<dataRoot>/data/`（或环境变量 `STARRAIL_DATA_DIR`）。
+   - 若本机存在活跃 `MagicData` 服务（查 `services.json`），业务模块亦可通过其只读 HTTP 端点兜底获取。
+   - **缺 `art-hd`**：视觉图鉴正常启动，立绘自动回退 `icons-common` 128×128 图标占位，显示可关闭轻提示横幅。
+   - **缺 `core-meta`**：不得白屏或崩溃，展示引导页显示当前 `<dataRoot>/data/` 路径，并引导通过 Toolbox 下载基础数据包或重新指定共享目录。
+3. **共享用户存档原子读写（带乐观锁 `rev`）**：
+   - 统一采用「写临时文件 + 原子 `os.replace`」，防止多模块并发写入损坏：
      ```json
      {
        "schema": "starrail-inventory-v1",
@@ -178,15 +203,14 @@
        "stamina": { "current": 180, "max": 240, "reserve": 1200 }
      }
      ```
-   - 写入必须采用「写临时文件 + 原子 `os.replace`」，避免多模块并发读写损坏文件。
-4. **运行时服务发现（`services.json`）**
-   - 模块启动本地 HTTP 服务后注册到 `<dataRoot>/services.json`，退出时注销；读取方须结合 PID 或 `/api/status` 探活：
+4. **运行时服务发现（`services.json`）**：
+   - 模块启动本地 HTTP 服务后注册到 `<dataRoot>/services.json`，退出时注销；调用方须先校验 PID 存活或 `/api/status` 探活：
      ```json
      {
-       "toolbox": { "url": "http://127.0.0.1:8730", "pid": 10001, "version": "0.1.0" },
-       "magicdata": { "url": "http://127.0.0.1:8731", "pid": 12345, "version": "1.4.0" },
-       "calc": { "url": "http://127.0.0.1:8732", "pid": 23456, "version": "1.1.1" },
-       "ocr": { "url": "http://127.0.0.1:8733", "pid": 34567, "version": "1.0.0" }
+       "toolbox":   { "url": "http://127.0.0.1:8730", "pid": 10001, "version": "0.1.0" },
+       "magicdata": { "url": "http://127.0.0.1:8731", "pid": 12345, "version": "1.4.1" },
+       "calc":      { "url": "http://127.0.0.1:8732", "pid": 23456, "version": "1.3.1" },
+       "ocr":       { "url": "http://127.0.0.1:8733", "pid": 34567, "version": "0.2.0" }
      }
      ```
 
@@ -196,11 +220,17 @@
 3. **单实例毫秒级唤醒**：优先通过 Win32 `FindWindowW` 按窗口标题前置已有实例，其次查 `services.json` 校验 PID，避免启动阶段执行阻塞式全端口扫描。
 4. **首屏非阻塞渲染**：桌面前端严禁将远端网络请求（如镜像测速、GitHub Release 查询）阻塞在首屏初始化链路中，必须先渲染本地状态，后台延迟异步刷新。
 
-### 4.3 Windows 桌面打包公共底座
-所有使用 `PyInstaller + pywebview` 的独立模块统一遵循：
-1. **打包模式**：优先 `--onedir`（零解压秒开），配合同级 `<exe>.config` 开启 `<loadFromRemoteSources enabled="true"/>`，防止低完整性目录或浏览器下载解压后的 `Zone.Identifier` 触发 `.NET 0x80131515` 异常。
-2. **中文路径兼容**：初始化 `pywebview` 前将 `pythonnet/runtime` 镜像至纯 ASCII 路径（`%LOCALAPPDATA%\StarRailHub\pythonnet_rt`）。
-3. **统一提权策略（`--uac-admin`）**：桌面版打包统一启用 `--uac-admin`，避免共享目录写入与游戏窗口截图/OCR 权限受限；由管理员权限的 `StarRail-Toolbox` 拉起子模块时自动继承权限，全程仅需一次 UAC 确认。
+### 4.3 `StarRail-MagicData` 本地 HTTP 稳定契约（默认 `127.0.0.1:8731`）
+| 端点 | 方法 | 用途 |
+|---|---|---|
+| `/manifest.json`, `/data.json`, `/data.js`, `/trace-data.js`, `/srdata.js` | `GET` | 优先映射 `<dataRoot>/data/` 提供只读底库（带 `ETag`） |
+| `/assets/{icon,image,bg}/*` | `GET` | 优先映射 `<dataRoot>/data/assets/`（`ETag` + 缓存头） |
+| `/api/status` / `/api/hub/status` | `GET` | 服务存活探针、应用版本与三层底库就绪状态 |
+| `/api/hub/data-root` | `POST` | 切换 `<dataRoot>` 并同步更新 `bootstrap.json` |
+| `/api/inventory` / `/api/inventory/clear` | `GET` / `POST` | 共享背包材料与体力读写（透传 `<dataRoot>/user/inventory.json`） |
+| `/api/app/*` | `GET` / `POST` | MagicData 应用本体版本检查、更新与回滚 |
+
+> **通用探活约定**：生态内所有桌面子模块均须提供 `GET /api/status` 并返回 JSON（至少包含 `ok` 或 `status` 与 `version` 字段）。
 
 ---
 
@@ -208,13 +238,15 @@
 
 ### 5.1 独立子进程隔离 + 多标签页内嵌协议
 `StarRail-Toolbox` 支持两种打开模式（由用户在「设置」中配置 `defaultOpenMode: "embedded" | "window"`，存于 `<dataRoot>/cache/toolbox/settings.json`）：
-- **内嵌标签模式（默认）**：Toolbox 以无窗口模式（`--no-gui`）拉起目标模块的**独立子进程**，待其本地 HTTP 服务就绪后，在 Toolbox 主窗口顶部资源管理器式多标签栏中创建标签页，以 `<iframe src="http://127.0.0.1:<port>/?embedded=1">` 渲染。进程与内存完全隔离，崩溃互不影响；工具栏提供刷新（`↻`）与一键弹出为独立窗口（`↗ 独立窗口`），退出 Toolbox 时自动回收由其托管启动的无窗口子进程。
-- **独立窗口模式**：直接拉起目标模块自带的 `pywebview` 独立窗口。
+- **内嵌标签模式（默认）**：Toolbox 以无窗口模式（`--no-gui`）拉起目标模块的**独立操作系统子进程**（进程与内存完全隔离、不共享 Python 运行时），待其本地 HTTP 服务就绪后，在 Toolbox 主窗口顶部资源管理器式多标签栏中创建标签页，以 `<iframe src="http://127.0.0.1:<port>/?embedded=1">` 承载显示。工具栏右上角提供刷新（`↻`）与一键弹出为独立窗口（`↗ 独立窗口`），关闭标签页或退出 Toolbox 时自动回收由其托管启动的无窗口子进程。
+- **独立窗口模式**：直接以独立进程拉起目标模块自带的 `pywebview` 独立窗口。
 
 **支持内嵌的子模块须满足以下 3 项约定**：
 1. **支持 `--no-gui` 启动参数**：仅启动本地 HTTP 服务并注册 `services.json`，不创建原生窗口，收到终止信号（`SIGTERM` / `terminate`）时优雅退出。
 2. **嵌入态隐藏自定义标题栏**：前端启动时检测 `new URLSearchParams(location.search).get('embedded') === '1' || window.self !== window.top`，若为真则给 `document.documentElement` 添加 `sr-embedded` 类，通过 CSS 隐藏自身顶栏标题与最小化/最大化/关闭按钮，避免与 Toolbox 标签栏出现双重标题栏。
 3. **注册声明**：在 `module.json` 或 Toolbox 注册表中声明 `"supportsEmbed": true`。
+
+> **重要边界**：模块之间仍然禁止相互耦合代码或共享后端进程；内嵌展示仅由 `StarRail-Toolbox` 通过「独立子进程 HTTP 服务 + iframe 视图隔离」方式提供，任何模块脱离 Toolbox 仍可 100% 独立运行。
 
 ### 5.2 模块应用图标发现规范
 Toolbox 的「我的模块」大图标启动台与「模块商店」列表直接展示已安装模块的真实图标（由 `/api/modules/<id>/icon` 提供），按以下优先级自动发现：
@@ -229,132 +261,91 @@ Toolbox 的「我的模块」大图标启动台与「模块商店」列表直接
 
 ---
 
-## 6. 子模块对外稳定 HTTP 契约（示例：`StarRail-MagicData`）
-
-各独立子应用对外暴露统一风格的本地 HTTP 探活与业务接口。以 `StarRail-MagicData`（`http://127.0.0.1:8731`）为例，仅保留数据与图鉴相关稳定端点（不包含任何 `/api/modules*` 路由）：
-
-| 端点 | 方法 | 用途 |
-|---|---|---|
-| `/api/status` | `GET` | **全生态通用**服务存活探针、软件版本与数据元信息 |
-| `/data.json` | `GET` | 全量游戏核心数据（带 `ETag`，过渡期兼容） |
-| `/assets/*` | `GET` | 本地化图标与角色立绘素材（`ETag` + `Cache-Control: max-age=604800`） |
-| `/api/inventory` | `GET` / `POST` | 共享背包材料与体力读写接口 |
-| `/api/inventory/clear` | `POST` | 清空共享库存 |
-| `/api/update*` | `GET` / `POST` | 游戏数据拉取更新与进度查询 |
-| `/api/app/*` | `GET` / `POST` | 模块本体版本检查、更新与回滚 |
-
-> **通用约定**：所有支持 Toolbox 探活的桌面子模块均须实现 `GET /api/status` 并返回 JSON（至少包含 `ok` 或 `status` 与 `version` 字段）。
-
----
-
-## 7. `StarRail-Toolbox` 模块注册表规范（v2）
-
-`StarRail-Toolbox` 使用声明式注册表 `config/registry.json`（支持远端热更新），标准结构如下：
+## 6. `StarRail-Toolbox` 注册表与安全治理规范（v2）
 
 ```json
 {
   "schema": "starrail-toolbox-registry-v2",
-  "updatedAt": "2026-12-01T08:00:00Z",
-  "remoteUrl": "https://raw.githubusercontent.com/MingShengZouZu/StarRail-Toolbox/main/config/registry.json",
+  "coreData": {
+    "repo": "MingShengZouZu/StarRailCore",
+    "manifestAsset": "manifest.json",
+    "mirrors": ["https://ghfast.top/", "https://ghproxy.net/", ""]
+  },
   "modules": [
     {
       "id": "magicdata",
       "dirName": "StarRail-MagicData",
       "aliases": ["StarRail MagicData"],
-      "name": "崩铁图鉴与数据底库",
-      "category": "app",
+      "name": "StarRail MagicData（视觉图鉴）",
       "repo": "MingShengZouZu/StarRail-MagicData",
       "type": "standalone-app",
       "supportsEmbed": true,
       "port": 8731,
-      "defaultExe": "StarRail-MagicData.exe",
-      "defaultLauncher": "scripts/desktop.py",
-      "detectFiles": ["web/data.json", "scripts/desktop.py"],
-      "dataPacks": ["core-meta", "icons-common", "art-hd"],
+      "requires": ["core-meta", "icons-common", "art-hd"],
       "assetPattern": "StarRailData-*-release.zip",
       "patchPattern": "StarRailData-*-app-patch.zip",
-      "checksumPattern": "*.sha256",
-      "maxSizeMB": 300
+      "checksumPattern": "*.sha256"
     },
     {
       "id": "calc",
       "dirName": "StarRail-Calc",
-      "name": "养成计算器",
-      "category": "app",
+      "name": "StarRail Calc（养成计算器）",
       "repo": "MingShengZouZu/StarRail-Calc",
       "type": "standalone-app",
       "supportsEmbed": true,
       "port": 8732,
-      "defaultExe": "StarRail-Calc.exe",
-      "defaultLauncher": "calc_app.py",
-      "detectFiles": ["module.json", "calc_app.py"],
-      "requires": ["core-data"],
+      "requires": ["core-meta", "icons-common"],
       "optional": ["inventory.scan", "stamina.scan"],
-      "dataPacks": ["core-meta", "icons-common"],
       "assetPattern": "StarRail-Calc-*-release.zip",
       "patchPattern": "StarRail-Calc-*-app-patch.zip",
-      "checksumPattern": "*.sha256",
-      "maxSizeMB": 120
+      "checksumPattern": "*.sha256"
     },
     {
       "id": "ocr",
       "dirName": "StarRailOCR",
       "aliases": ["StarRail-OCR"],
-      "name": "背包与开拓力 OCR",
-      "category": "tool",
+      "name": "StarRailOCR（背包与开拓力识别）",
       "repo": "MingShengZouZu/StarRailOCR",
       "type": "standalone-app",
       "supportsEmbed": true,
       "port": 8733,
-      "defaultExe": "StarRail-OCR.exe",
-      "defaultLauncher": "ocr_app.py",
-      "detectFiles": ["module.json", "ocr_app.py"],
+      "requires": ["core-meta", "icons-common"],
       "provides": ["inventory.scan", "stamina.scan"],
-      "dataPacks": ["core-meta", "icons-common"],
       "assetPattern": "StarRailOCR-*-release.zip",
       "patchPattern": "StarRailOCR-*-app-patch.zip",
-      "checksumPattern": "*.sha256",
-      "maxSizeMB": 500
+      "checksumPattern": "*.sha256"
     }
   ]
 }
 ```
 
-**关键保护规则（Toolbox 强制执行）**：
-- 安装/覆盖/卸载目标目录前，若检测到目录内存在 `.git`（开发态源码仓库），**必须拒绝操作并返回明确提示**，防止误覆盖或误删开发者本地仓库。
-- 下载安装必须支持多源镜像回退、`Range` 断点续传、SHA256 校验与原子替换回滚。
+**强制保护规则**：
+- 安装/覆盖/卸载目标目录前，若检测到目录内存在 `.git`（开发态源码仓），**必须拒绝操作并给出明确提示**，防止误覆盖或误删开发者本地仓库。
+- 下载与安装必须支持多镜像源回退、`Range` 断点续传、SHA256 校验与原子解压回滚。
+- 所有模块以独立操作系统子进程（`subprocess.Popen`）运行，崩溃与运行时环境彻底隔离。
 
 ---
 
-## 8. 发版资产规范
+## 7. 打包与发版规范
 
-### 8.1 桌面应用仓库：双包齐发 + SHA256
-生态内所有桌面应用仓库发布正式 GitHub Release（如 `v0.1.0`）时，**必须同时构建并上传两类压缩包及对应的 `.sha256` 校验文件**：
+### 7.1 桌面应用仓（双包齐发 + SHA256 + Windows 公共底座）
+所有桌面应用（`MagicData`、`Calc`、`OCR`、`Toolbox` 等）发正式 Release 时：
+1. **双包齐发 + 校验文件**：同时上传完整绿色发行包（`*-<ver>-release.zip`，含 `--onedir` 完整运行时供新用户与 Toolbox 首次安装）与轻量增量补丁包（`*-<ver>-app-patch.zip`，< 1 MB，仅更新程序本体，绝不覆盖用户数据/存档/底库素材），并同步上传对应的 `.sha256` 校验文件。
+2. **PyInstaller + pywebview 统一底座**：
+   - `--onedir` 零解压秒开 + 同级 `<exe>.config` 开启 `<loadFromRemoteSources enabled="true"/>`（防 `Zone.Identifier` 触发 `.NET 0x80131515`）。
+   - 初始化 `pywebview` 前将 `pythonnet/runtime` 镜像至纯 ASCII 路径 `%LOCALAPPDATA%\StarRailHub\pythonnet_rt`，兼容中文路径。
+   - 统一启用 `--uac-admin`，Toolbox 拉起子模块时自动继承权限，全程仅一次 UAC 确认。
 
-1. **完整绿色发行包（`*-<ver>-release.zip` + `.sha256`）**
-   - 面向**新用户**与 **`StarRail-Toolbox` 首次安装**。
-   - 必须包含完整的 `--onedir` 运行产物（`<App>.exe`、`_internal/`、`<App>.exe.config`）以及开箱即用所需的本地静态资源。
-2. **轻量增量补丁包（`*-<ver>-app-patch.zip` + `.sha256`）**
-   - 面向**老用户软件内一键升级**（或 Toolbox 增量更新）。
-   - 仅包含源码/前端/脚本等轻量程序本体文件（通常 < 1 MB），覆盖升级时绝不覆盖用户本地数据、存档与已缓存素材。
-
-> **小补丁例外**：仅当明确发布极小热修且不涉及 EXE/运行时变动时，仍建议同时补齐完整包，以保证 GitHub Release 的 `Latest` 标签下始终可被新用户与 Toolbox 直接安装。
-
-### 8.2 0 号纯数据仓库（`StarRailCore`）：分包发布 + SHA256
-`StarRailCore` 不打包可执行程序，每次游戏数据更新发布 GitHub Release 时，上传：
-- `manifest.json`（清单文件，便于客户端轻量先拉取做版本/哈希比对）
-- `core-meta.zip` + `core-meta.zip.sha256`
-- `icons-common.zip` + `icons-common.zip.sha256`
-- `art-hd.zip` + `art-hd.zip.sha256`
+### 7.2 `StarRailCore` 纯数据仓（三层分包 + 独立清单）
+- 仅通过 `scripts/pack.py`（内置 `validate.py` 55 项门禁）生成并发布 `core-meta.zip`、`icons-common.zip`、`art-hd.zip`（均附 `.sha256`）与独立 `manifest.json`，不产出 EXE 或补丁包。
 
 ---
 
 ## 修订记录
 
-- **v1.1（2026-12-01）**：
-  - 正式确立 0 号纯数据底库仓库 **`MingShengZouZu/StarRailCore`**、三层按需分包模型（`core-meta` / `icons-common` / `art-hd`）与 `manifest.json`（`starrail-core-v1`）规范。
-  - 新增全生态标准端口分配表，正式纳入 `StarRail-Toolbox`（`:8730`）与独立桌面化后的 `StarRailOCR`（`:8733`）。
-  - 新增第 5 节 **Toolbox 内嵌宿主协议**（独立子进程 `--no-gui` + `?embedded=1` / `sr-embedded` 标题栏自隐藏 + 一键弹出独立窗口）与 **模块应用图标发现规范**。
-  - 新增第 4.2 节 **Windows 本地探活与冷启动性能约定**（`GetTcpTable` 监听表预检、`ProxyHandler({})` 绕过本地代理、`FindWindowW` 单实例唤醒）。
-  - 注册表规范升级至 `starrail-toolbox-registry-v2`，发版资产规范补全 `.sha256` 强制校验与 `StarRailCore` 分包发版约定。
-- **v1.0（2026-11-28）**：初始版本，确立单向解耦架构、`bootstrap.json` 共享目录规范、轻 Core 机制与双包发版约定。
+- **v2.1（2026-12-02）**：
+  - 合并 `StarRailCore/docs/CONTRACT.md`（v2.0）与 `StarRail-Toolbox/docs/ECOSYSTEM-SPEC.md`（v1.1），成为全生态统一权威基准。
+  - 引入第 0 节**命名总表**，精确对齐 `StarRailCore` 7 个 Release 资产（含 `trace-data.js`、`assets/icon/`、`assets/image/`、`assets/bg/starfield.png`、独立 `manifest.json` 不打入 `core-meta.zip`）与 Toolbox 6 步增量调度流程。
+  - 保留并统一 `StarRailOCR`（`:8733`）、Toolbox 独立子进程多标签内嵌宿主协议（`--no-gui` / `?embedded=1` / `sr-embedded` / `supportsEmbed` / 图标发现）与 Windows 本地探活冷启动性能约定（`GetTcpTable` / `ProxyHandler({})` / `FindWindowW`）。
+- **v2.0（2026-12-01）**：正式拆分 0 号纯数据底库 `StarRailCore`，确立三层按需分包模型、`starrail-core-v1` 清单格式与轻 Hub 降级链。
+- **v1.0（2026-11-28）**：初始版本，确立单向解耦架构、`bootstrap.json` 共享目录规范与双包发版约定。
