@@ -15,6 +15,51 @@ from core.paths import (
 )
 
 
+_DATA_STATS_CACHE: dict = {"key": None, "stats": None}
+
+
+def _read_data_json_stats(data_json: str) -> dict:
+    """按 (路径, mtime_ns, size) 缓存 data.json 统计，避免重复解析大 JSON。"""
+    default_stats = {
+        "characters": 0,
+        "lightCones": 0,
+        "relics": 0,
+        "items": 0,
+        "updatedAt": "",
+    }
+    if not data_json or not os.path.isfile(data_json):
+        return default_stats
+    try:
+        st = os.stat(data_json)
+        cache_key = (os.path.abspath(data_json), st.st_mtime_ns, st.st_size)
+        if _DATA_STATS_CACHE["key"] == cache_key and isinstance(_DATA_STATS_CACHE["stats"], dict):
+            return dict(_DATA_STATS_CACHE["stats"])
+    except OSError:
+        cache_key = None
+
+    stats = dict(default_stats)
+    try:
+        with open(data_json, encoding="utf-8") as f:
+            raw = json.load(f)
+        if isinstance(raw, dict):
+            stats["characters"] = len(raw.get("characters") or raw.get("chars") or [])
+            stats["lightCones"] = len(raw.get("lightCones") or raw.get("lcs") or [])
+            stats["relics"] = len(raw.get("relics") or [])
+            stats["items"] = len(raw.get("items") or raw.get("materials") or [])
+            stats["updatedAt"] = str(raw.get("updatedAt") or raw.get("version") or "")
+    except Exception:
+        pass
+    if not stats["updatedAt"]:
+        try:
+            stats["updatedAt"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(data_json)))
+        except OSError:
+            pass
+    if cache_key is not None:
+        _DATA_STATS_CACHE["key"] = cache_key
+        _DATA_STATS_CACHE["stats"] = dict(stats)
+    return stats
+
+
 def get_datahub_status(app_dir: str | None = None) -> dict:
     """汇总当前生效的 <dataRoot>、共享数据底库规模以及 inventory.json 联动状态。"""
     root = os.path.abspath(app_dir or get_app_dir())
@@ -22,31 +67,8 @@ def get_datahub_status(app_dir: str | None = None) -> dict:
     source_kind, data_dir = find_core_data_dir(root)
     ready = bool(data_dir)
 
-    stats = {
-        "characters": 0,
-        "lightCones": 0,
-        "relics": 0,
-        "items": 0,
-        "updatedAt": "",
-    }
     data_json = os.path.join(data_dir, "data.json") if data_dir else ""
-    if data_json and os.path.isfile(data_json):
-        try:
-            with open(data_json, encoding="utf-8") as f:
-                raw = json.load(f)
-            if isinstance(raw, dict):
-                stats["characters"] = len(raw.get("characters") or raw.get("chars") or [])
-                stats["lightCones"] = len(raw.get("lightCones") or raw.get("lcs") or [])
-                stats["relics"] = len(raw.get("relics") or [])
-                stats["items"] = len(raw.get("items") or raw.get("materials") or [])
-                stats["updatedAt"] = str(raw.get("updatedAt") or raw.get("version") or "")
-        except Exception:
-            pass
-        if not stats["updatedAt"]:
-            try:
-                stats["updatedAt"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(data_json)))
-            except OSError:
-                pass
+    stats = _read_data_json_stats(data_json)
 
     inv_path = find_inventory_path(root)
     inv_exists = os.path.isfile(inv_path)

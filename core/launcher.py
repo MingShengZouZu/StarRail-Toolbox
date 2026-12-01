@@ -14,7 +14,7 @@ import urllib.request
 
 from core.paths import find_core_data_dir, get_app_dir
 from core.registry import is_valid_id, locate_installed, read_registry
-from core.services import is_pid_alive, read_services
+from core.services import get_listening_tcp_ports, is_pid_alive, local_urlopen, read_services
 
 
 def _find_pythonw() -> str:
@@ -32,8 +32,15 @@ def _find_pythonw() -> str:
     return shutil.which("python3") or shutil.which("python") or sys.executable
 
 
-def probe_module_running(port: int, expected_server: str = "", timeout: float = 0.45, mod_id: str = "") -> dict:
-    """探测单个独立模块是否已在本地运行（优先查 <dataRoot>/services.json，再回退端口扫描）。"""
+def probe_module_running(
+    port: int,
+    expected_server: str = "",
+    timeout: float = 0.45,
+    mod_id: str = "",
+    listening_ports: set[int] | None = None,
+    _use_tcp_filter: bool = True,
+) -> dict:
+    """探测单个独立模块是否已在本地运行（优先查 <dataRoot>/services.json，再结合监听端口表回退探测）。"""
     if mod_id:
         svc = read_services().get(mod_id)
         if isinstance(svc, dict):
@@ -41,7 +48,7 @@ def probe_module_running(port: int, expected_server: str = "", timeout: float = 
             url = str(svc.get("url") or "").rstrip("/")
             if url and (not pid or is_pid_alive(pid)):
                 try:
-                    with urllib.request.urlopen(f"{url}/api/status", timeout=timeout) as resp:
+                    with local_urlopen(f"{url}/api/status", timeout=timeout) as resp:
                         if resp.status == 200:
                             info = json.loads(resp.read().decode("utf-8"))
                             parsed = urllib.parse.urlsplit(url)
@@ -51,9 +58,15 @@ def probe_module_running(port: int, expected_server: str = "", timeout: float = 
 
     if not port or port <= 0:
         return {"running": False, "port": 0}
+
+    if listening_ports is None and _use_tcp_filter:
+        listening_ports = get_listening_tcp_ports()
+
     for p in range(port, port + 3):
+        if listening_ports is not None and p not in listening_ports:
+            continue
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{p}/api/status", timeout=timeout) as resp:
+            with local_urlopen(f"http://127.0.0.1:{p}/api/status", timeout=timeout) as resp:
                 if resp.status != 200:
                     continue
                 info = json.loads(resp.read().decode("utf-8"))
@@ -78,8 +91,13 @@ def probe_all_running(app_dir: str | None = None) -> dict[str, dict]:
     out: dict[str, dict] = {}
     if not targets:
         return out
+    # 一次性快照本机监听端口表（Windows 下 <1ms），跳过所有未监听端口避免 SYN 超时
+    listening_ports = get_listening_tcp_ports()
     with ThreadPoolExecutor(max_workers=min(6, len(targets))) as pool:
-        futs = {pool.submit(probe_module_running, port, srv, 0.45, mid): mid for mid, port, srv in targets}
+        futs = {
+            pool.submit(probe_module_running, port, srv, 0.45, mid, listening_ports, False): mid
+            for mid, port, srv in targets
+        }
         for fut in as_completed(futs):
             mid = futs[fut]
             try:
@@ -120,7 +138,7 @@ def launch_module(mod_id: str, payload: dict | None = None, app_dir: str | None 
                             "X-SR-Request": "1",
                         },
                     )
-                    with urllib.request.urlopen(req, timeout=1.2) as r:
+                    with local_urlopen(req, timeout=1.2) as r:
                         if r.status == 200:
                             return {"ok": True, "id": mod_id, "mode": "focused", "port": p}
                 except Exception:

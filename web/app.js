@@ -340,29 +340,35 @@
     }).join("");
   }
 
-  /* ---------- 数据刷新 ---------- */
+  /* ---------- 数据刷新（渐进式非阻塞渲染） ---------- */
   async function loadAll() {
-    try {
-      const [st, mods, tasks, mir, dh] = await Promise.all([
-        api("/api/status"),
-        api("/api/modules"),
-        api("/api/tasks"),
-        api("/api/mirrors"),
-        api("/api/datahub"),
-      ]);
-      $("#tb-version").textContent = `v${st.version || "0.1.0"}`;
-      state.hubParentDir = st.hubParentDir || "";
-      $("#status-root").textContent = `生态父目录：${state.hubParentDir}`;
-      state.modules = mods.modules || [];
-      state.tasks = tasks.tasks || [];
-      state.mirrors = mir;
-      state.datahub = dh;
-      renderModules();
-      renderTasks();
-      renderMirrors();
-      renderDatahub();
-    } catch (e) {
-      toast(e.message, "err");
+    const jobs = [
+      api("/api/status").then((st) => {
+        $("#tb-version").textContent = `v${st.version || "0.1.0"}`;
+        state.hubParentDir = st.hubParentDir || "";
+        $("#status-root").textContent = `生态父目录：${state.hubParentDir}`;
+      }),
+      api("/api/modules").then((mods) => {
+        state.modules = mods.modules || [];
+        renderModules();
+      }),
+      api("/api/tasks").then((tasks) => {
+        state.tasks = tasks.tasks || [];
+        renderTasks();
+      }),
+      api("/api/mirrors").then((mir) => {
+        state.mirrors = mir;
+        renderMirrors();
+      }),
+      api("/api/datahub").then((dh) => {
+        state.datahub = dh;
+        renderDatahub();
+      }),
+    ];
+    const results = await Promise.allSettled(jobs);
+    const firstErr = results.find((r) => r.status === "rejected");
+    if (firstErr) {
+      toast(firstErr.reason?.message || "部分数据加载失败", "err");
     }
   }
 

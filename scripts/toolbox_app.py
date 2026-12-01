@@ -41,7 +41,14 @@ from core.paths import (
     get_webview_profile_dir,
     write_bootstrap,
 )
-from core.services import register_service, unregister_service
+from core.services import (
+    get_listening_tcp_ports,
+    is_pid_alive,
+    local_urlopen,
+    read_services,
+    register_service,
+    unregister_service,
+)
 from core.registry import (
     fetch_latest_release,
     is_valid_id,
@@ -119,9 +126,42 @@ def _focus_existing_window(title: str = WINDOW_TITLE) -> bool:
 
 
 def _try_focus_running_instance(base_port: int = DEFAULT_PORT) -> bool:
+    # 1. 极速路径（<0.1ms）：Windows 直接查找已有主窗口并前置，零网络开销
+    if _focus_existing_window(WINDOW_TITLE):
+        return True
+
+    # 2. 快速路径（<1ms）：查 <dataRoot>/services.json 中已注册且存活的 toolbox 实例
+    svc = read_services().get("toolbox")
+    if isinstance(svc, dict):
+        pid = int(svc.get("pid") or 0)
+        url = str(svc.get("url") or "").rstrip("/")
+        if url and pid != os.getpid() and (not pid or is_pid_alive(pid)):
+            try:
+                parsed = urllib.parse.urlsplit(url)
+                origin = f"{parsed.scheme}://{parsed.netloc}"
+                req = urllib.request.Request(
+                    f"{url}/api/focus",
+                    data=b"{}",
+                    method="POST",
+                    headers={
+                        "Content-Type": "application/json",
+                        "Origin": origin,
+                        "X-SR-Request": "1",
+                    },
+                )
+                with local_urlopen(req, timeout=0.8) as fr:
+                    if fr.status == 200:
+                        return True
+            except Exception:
+                pass
+
+    # 3. 兜底路径：仅探测本机实际处于 LISTEN 状态的端口，避免 Windows 闭口 SYN 超时（原耗时 2.5s+）
+    listening = get_listening_tcp_ports()
     for p in range(base_port, base_port + 5):
+        if listening is not None and p not in listening:
+            continue
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{p}/api/status", timeout=0.5) as resp:
+            with local_urlopen(f"http://127.0.0.1:{p}/api/status", timeout=0.35) as resp:
                 if resp.status != 200:
                     continue
                 info = json.loads(resp.read().decode("utf-8"))
@@ -137,7 +177,7 @@ def _try_focus_running_instance(base_port: int = DEFAULT_PORT) -> bool:
                     "X-SR-Request": "1",
                 },
             )
-            with urllib.request.urlopen(req, timeout=1.0) as fr:
+            with local_urlopen(req, timeout=0.8) as fr:
                 if fr.status == 200:
                     return True
         except Exception:
@@ -584,9 +624,12 @@ def main(argv=None) -> int:
 
     threading.Thread(target=httpd.serve_forever, name="sr-toolbox-http", daemon=True).start()
     register_service("toolbox", f"http://127.0.0.1:{actual_port}", version=str(state.manifest.get("version") or "0.1.0"))
-    # 启动后后台异步做一次镜像测速，不阻塞首屏渲染
+    # 延迟 1.2s 后再在后台做镜像测速，避免首帧启动阶段与 WebView2 竞争 GIL/CPU
+    probe_timer = None
     if not args.smoke_test:
-        threading.Thread(target=state.mirrors.probe_all, kwargs={"force": False}, daemon=True).start()
+        probe_timer = threading.Timer(1.2, state.mirrors.probe_all, kwargs={"force": False})
+        probe_timer.daemon = True
+        probe_timer.start()
 
     class ToolboxWindowAPI:
         def __init__(self):
@@ -668,10 +711,10 @@ def main(argv=None) -> int:
 
     def _smoke(w):
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{actual_port}/api/status", timeout=5) as r:
+            with local_urlopen(f"http://127.0.0.1:{actual_port}/api/status", timeout=5) as r:
                 if r.status != 200:
                     smoke_ok[0] = False
-            with urllib.request.urlopen(f"http://127.0.0.1:{actual_port}/api/modules", timeout=5) as r:
+            with local_urlopen(f"http://127.0.0.1:{actual_port}/api/modules", timeout=5) as r:
                 if r.status != 200:
                     smoke_ok[0] = False
             time.sleep(1.0)
@@ -699,6 +742,8 @@ def main(argv=None) -> int:
         else:
             webview.start(**start_kw)
     finally:
+        if probe_timer is not None:
+            probe_timer.cancel()
         unregister_service("toolbox")
         try:
             httpd.shutdown()
