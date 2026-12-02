@@ -1,7 +1,7 @@
 {
   "id": "toolbox",
   "name": "StarRailToolbox（统一工具箱）",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "《崩坏：星穹铁道》StarRailHub 微内核统一工具箱：多标签内嵌工作台、模块商店、多源测速下载、SHA256 校验与 StarRailCore 三层底库调度。",
   "repo": "MingShengZouZu/StarRailToolbox",
   "type": "standalone-app",

@@ -11,6 +11,7 @@
       * dist/StarRailToolbox-<ver>-app-patch.zip（轻量增量补丁包）
 """
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -185,7 +186,21 @@ def main(argv=None) -> int:
             patch_zip = os.path.join(dist_dir, f"StarRailToolbox-{ver}-app-patch.zip")
             _zip_dir(bundle_dir, rel_zip, prefix="StarRailToolbox")
             _build_patch_zip(patch_zip)
-            print(f"已生成双包发版资产：\n  - {rel_zip}\n  - {patch_zip}", flush=True)
+            sha_files = []
+            for zp in (rel_zip, patch_zip):
+                h = hashlib.sha256()
+                with open(zp, "rb") as f:
+                    for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                        h.update(chunk)
+                sha_path = zp + ".sha256"
+                with open(sha_path, "w", encoding="utf-8", newline="\n") as sf:
+                    sf.write(f"{h.hexdigest()}  {os.path.basename(zp)}\n")
+                sha_files.append(sha_path)
+            print(
+                "已生成双包发版资产与 SHA256 校验文件：\n"
+                + "\n".join(f"  - {p}" for p in (rel_zip, sha_files[0], patch_zip, sha_files[1])),
+                flush=True,
+            )
 
     if os.path.isdir(work_dir):
         shutil.rmtree(work_dir, ignore_errors=True)

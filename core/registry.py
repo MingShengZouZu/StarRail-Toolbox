@@ -378,22 +378,22 @@ _ICON_MIME = {
 }
 
 _FALLBACK_ICON_SPECS = {
-    "magicdata": ("#7c6cf6", "#f2c97d", "✦"),
-    "calc": ("#38bdf8", "#f2c97d", "∑"),
-    "ocr": ("#34d399", "#e2f7ef", "◎"),
-    "datahub": ("#a78bfa", "#ddd6fe", "◈"),
+    "magicdata": ("#e4c378", "#f6e0a2", "✦"),
+    "calc": ("#6ea8fe", "#f6e0a2", "∑"),
+    "ocr": ("#34d399", "#edf0f7", "◎"),
+    "runner": ("#e4c378", "#6ea8fe", "▶"),
 }
 
 
 def _make_fallback_svg(mod_id: str) -> bytes:
-    c1, c2, sym = _FALLBACK_ICON_SPECS.get(mod_id, ("#6366f1", "#f2c97d", (mod_id[:1] or "★").upper()))
+    c1, c2, sym = _FALLBACK_ICON_SPECS.get(mod_id, ("#e4c378", "#f6e0a2", (mod_id[:1] or "★").upper()))
     svg = (
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
-        '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
-        f'<stop offset="0%" stop-color="#171e35"/><stop offset="100%" stop-color="#0d1222"/>'
+        '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">'
+        '<defs><linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%">'
+        '<stop offset="0%" stop-color="#171e32"/><stop offset="100%" stop-color="#090d18"/>'
         '</linearGradient></defs>'
         '<rect x="2" y="2" width="60" height="60" rx="14" fill="url(#g)" '
-        f'stroke="{c1}" stroke-opacity="0.55" stroke-width="2"/>'
+        f'stroke="{c1}" stroke-opacity="0.72" stroke-width="2"/>'
         f'<text x="32" y="42" text-anchor="middle" font-size="30" font-family="Segoe UI, sans-serif" '
         f'font-weight="700" fill="{c2}">{sym}</text>'
         '</svg>'
@@ -426,6 +426,9 @@ def find_module_icon(mod_id: str, app_dir: str | None = None) -> tuple[str, byte
             "_internal/web/assets/app.svg",
             "_internal/web/assets/app.png",
             "_internal/web/assets/app.ico",
+            "web/app.svg",
+            "web/app.png",
+            "web/app.ico",
             "app.svg",
             "app.png",
             "app.ico",
