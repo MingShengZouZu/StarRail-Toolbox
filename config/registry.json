@@ -19,7 +19,7 @@
       "type": "standalone-app",
       "supportsEmbed": true,
       "port": 8731,
-      "serverName": "desktop.py",
+      "serverName": "serve.py",
       "defaultExe": "StarRailMagicData.exe",
       "exeAliases": ["StarRail-MagicData.exe", "StarRail MagicData.exe"],
       "defaultLauncher": "scripts/desktop.py",
