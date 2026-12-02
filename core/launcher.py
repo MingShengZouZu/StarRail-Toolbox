@@ -34,6 +34,30 @@ def _find_pythonw() -> str:
     return shutil.which("python3") or shutil.which("python") or sys.executable
 
 
+def _matches_module_status(info: dict, mod_id: str = "", expected_server: str = "") -> bool:
+    """严格校验 /api/status 响应归属，防止相邻端口（8731~8734）串台误认其他模块。"""
+    if not isinstance(info, dict):
+        return False
+    # 1. 若响应声明了 app / id / moduleId，必须与 mod_id 一致
+    resp_app = str(info.get("app") or info.get("id") or info.get("moduleId") or "").strip().lower()
+    if mod_id and resp_app and resp_app != mod_id.strip().lower():
+        return False
+    # 2. 若响应声明了 server，且调用方指定了 expected_server，必须匹配
+    srv = str(info.get("server") or "").strip().lower()
+    exp = (expected_server or "").strip().lower()
+    if exp and srv and exp not in srv:
+        return False
+    # 3. 若响应的 name 明确指向其他生态模块（例如 StarRailRunner），也拒绝误认
+    resp_name = str(info.get("name") or "").strip().lower()
+    if mod_id and resp_name:
+        other_ids = {"magicdata", "calc", "ocr", "runner", "toolbox"} - {mod_id.strip().lower()}
+        norm_name = resp_name.replace("-", "").replace(" ", "")
+        for oid in other_ids:
+            if f"starrail{oid}" in norm_name:
+                return False
+    return True
+
+
 def probe_module_running(
     port: int,
     expected_server: str = "",
@@ -42,7 +66,7 @@ def probe_module_running(
     listening_ports: set[int] | None = None,
     _use_tcp_filter: bool = True,
 ) -> dict:
-    """探测单个独立模块是否已在本地运行（优先查 <dataRoot>/services.json，再结合监听端口表回退探测）。"""
+    """探测单个独立模块是否已在本地运行（优先查 <dataRoot>/services.json，再精确探测自身默认端口）。"""
     if mod_id:
         svc = read_services().get(mod_id)
         if isinstance(svc, dict):
@@ -53,8 +77,9 @@ def probe_module_running(
                     with local_urlopen(f"{url}/api/status", timeout=timeout) as resp:
                         if resp.status == 200:
                             info = json.loads(resp.read().decode("utf-8"))
-                            parsed = urllib.parse.urlsplit(url)
-                            return {"running": True, "port": int(parsed.port or port or 0), "url": url, "info": info}
+                            if _matches_module_status(info, mod_id=mod_id, expected_server=expected_server):
+                                parsed = urllib.parse.urlsplit(url)
+                                return {"running": True, "port": int(parsed.port or port or 0), "url": url, "info": info}
                 except Exception:
                     pass
 
@@ -64,20 +89,17 @@ def probe_module_running(
     if listening_ports is None and _use_tcp_filter:
         listening_ports = get_listening_tcp_ports()
 
-    for p in range(port, port + 3):
-        if listening_ports is not None and p not in listening_ports:
-            continue
-        try:
-            with local_urlopen(f"http://127.0.0.1:{p}/api/status", timeout=timeout) as resp:
-                if resp.status != 200:
-                    continue
+    # 生态端口为连续分配（8731~8734），仅探测本模块专属默认端口，严禁跨端口扫描撞上相邻模块
+    if listening_ports is not None and port not in listening_ports:
+        return {"running": False, "port": 0}
+    try:
+        with local_urlopen(f"http://127.0.0.1:{port}/api/status", timeout=timeout) as resp:
+            if resp.status == 200:
                 info = json.loads(resp.read().decode("utf-8"))
-            srv = str(info.get("server") or "")
-            if expected_server and srv and expected_server not in srv:
-                continue
-            return {"running": True, "port": p, "info": info}
-        except Exception:
-            continue
+                if _matches_module_status(info, mod_id=mod_id, expected_server=expected_server):
+                    return {"running": True, "port": port, "info": info}
+    except Exception:
+        pass
     return {"running": False, "port": 0}
 
 
