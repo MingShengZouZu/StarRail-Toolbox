@@ -1,1 +1,1 @@
-"""StarRail-Toolbox 微内核包。"""
+"""StarRailToolbox 微内核包。"""

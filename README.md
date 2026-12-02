@@ -40,7 +40,7 @@
 | **StarRailToolbox**（本仓库） | [MingShengZouZu/StarRailToolbox](https://github.com/MingShengZouZu/StarRailToolbox) | 统一模块管家、多源测速下载器、`StarRailCore` 底库调度与多标签工作台 | `127.0.0.1:8730` |
 | **StarRailCore** | [MingShengZouZu/StarRailCore](https://github.com/MingShengZouZu/StarRailCore) | 0 号纯数据与分层素材底库（`core-meta` / `icons-common` / `art-hd`）及契约总源 | 无（纯数据包） |
 | **StarRailMagicData** | [MingShengZouZu/StarRailMagicData](https://github.com/MingShengZouZu/StarRailMagicData) | 纯视觉图鉴观察前端（角色 / 光锥 / 遗器 / 材料，零内置数据） | `127.0.0.1:8731` |
-| **StarRailCalc** | [MingShengZouZu/StarRail-Calc](https://github.com/MingShengZouZu/StarRail-Calc) | 独立养成计算与刷取规划工作台（材料核算、背包与体力联动） | `127.0.0.1:8732` |
+| **StarRailCalc** | [MingShengZouZu/StarRailCalc](https://github.com/MingShengZouZu/StarRailCalc) | 独立养成计算与刷取规划工作台（材料核算、背包与体力联动） | `127.0.0.1:8732` |
 | **StarRailOCR** | [MingShengZouZu/StarRailOCR](https://github.com/MingShengZouZu/StarRailOCR) | 零点击离线背包材料与开拓力 / 燃料 OCR 识别工具 | `127.0.0.1:8733` |
 | **StarRailRunner** | `MingShengZouZu/StarRailRunner`（即将公开） | 独立自动化执行器前端（消费刷取计划，驱动外部小助手） | `127.0.0.1:8734` |
 

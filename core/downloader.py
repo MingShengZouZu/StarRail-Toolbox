@@ -13,7 +13,7 @@ import uuid
 
 from core.paths import get_downloads_dir
 
-USER_AGENT = "StarRail-Toolbox/0.1"
+USER_AGENT = "StarRailToolbox/0.1"
 CHUNK_SIZE = 65536
 SHA256_RE = re.compile(r"\b([a-fA-F0-9]{64})\b")
 

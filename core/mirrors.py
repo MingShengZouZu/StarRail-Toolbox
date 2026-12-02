@@ -11,7 +11,7 @@ import urllib.request
 
 from core.paths import get_app_dir, get_resource_dir, get_toolbox_state_dir
 
-USER_AGENT = "StarRail-Toolbox/0.1"
+USER_AGENT = "StarRailToolbox/0.1"
 
 
 def _read_json(path: str):
@@ -44,7 +44,7 @@ def load_mirrors_config(app_dir: str | None = None) -> dict:
             "schema": "starrail-toolbox-mirrors-v1",
             "probeTimeoutSec": 4,
             "cacheTtlSec": 600,
-            "probeTarget": "https://raw.githubusercontent.com/MingShengZouZu/StarRail-Toolbox/main/module.json",
+            "probeTarget": "https://raw.githubusercontent.com/MingShengZouZu/StarRailToolbox/main/module.json",
             "sources": [
                 {"id": "ghfast", "name": "GHFast 国内加速", "kind": "gh-proxy", "prefix": "https://ghfast.top/", "priority": 20, "enabled": True},
                 {"id": "ghproxy-net", "name": "GHProxy 国内镜像", "kind": "gh-proxy", "prefix": "https://ghproxy.net/", "priority": 30, "enabled": True},

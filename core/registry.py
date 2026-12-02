@@ -357,7 +357,7 @@ def fetch_latest_release(repo: str, timeout: int = 12) -> dict | None:
         url,
         headers={
             "Accept": "application/vnd.github+json",
-            "User-Agent": "StarRail-Toolbox/0.1",
+            "User-Agent": "StarRailToolbox/0.1",
         },
     )
     try:

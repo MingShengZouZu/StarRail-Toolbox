@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""生成与 StarRail-MagicData 视觉统一的 StarRail-Toolbox 专属图标（app.ico + app.svg）。
+"""生成与 StarRailMagicData 视觉统一的 StarRailToolbox 专属图标（app.ico + app.svg）。
 
-视觉语言对齐 StarRail-MagicData：
+视觉语言对齐 StarRailMagicData：
   - 深紫夜空圆角方底 (#1c1840) + 紫曜外边框 (#5a4c9c) + 细星穹金内框 (#f2e0a8)
   - 中心标志性星穹四角星 (#ecc86c / #fff2cc)
   - 四象限微内核模块节点（象征平级生态与统一工具箱）

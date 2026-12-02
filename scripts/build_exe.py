@@ -5,7 +5,7 @@
 默认特性：
   - --onedir（零解压秒开）+ --uac-admin + --noupx + 统一星穹图标；
   - 自动生成同级 StarRailToolbox.exe.config（启用 loadFromRemoteSources 防止 .NET 0x80131515）；
-  - 同步输出至根目录（StarRailToolbox.exe + StarRailToolbox.exe.config + _internal/），与 StarRail-MagicData 保持一致；
+  - 同步输出至根目录（StarRailToolbox.exe + StarRailToolbox.exe.config + _internal/），与 StarRailMagicData 保持一致；
   - 传入 --release-zips 时按双包规范同步生成：
       * dist/StarRailToolbox-<ver>-release.zip（完整绿色发行包）
       * dist/StarRailToolbox-<ver>-app-patch.zip（轻量增量补丁包）
@@ -165,7 +165,7 @@ def main(argv=None) -> int:
     else:
         bundle_dir = os.path.join(dist_dir, "StarRailToolbox")
         _write_exe_config(bundle_dir)
-        # 同步 --onedir 产物至根目录（与 StarRail-MagicData 一致，零解压秒开）
+        # 同步 --onedir 产物至根目录（与 StarRailMagicData 一致，零解压秒开）
         root_internal = os.path.join(ROOT, "_internal")
         bundle_internal = os.path.join(bundle_dir, "_internal")
         if os.path.isdir(root_internal):

@@ -16,7 +16,7 @@ BOOTSTRAP_SCHEMA = "starrail-hub-bootstrap-v1"
 
 
 def get_app_dir() -> str:
-    """返回 StarRail-Toolbox 所在目录（兼容源码态与 PyInstaller --onedir/--onefile 打包态）。"""
+    """返回 StarRailToolbox 所在目录（兼容源码态与 PyInstaller --onedir/--onefile 打包态）。"""
     if getattr(sys, "frozen", False):
         return os.path.dirname(os.path.abspath(sys.executable))
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -204,11 +204,12 @@ def get_shared_data_candidates(app_dir: str | None = None) -> list[tuple[str, st
         add("env", env_dir)
         add("env", os.path.join(env_dir, "web"))
 
-    # ECOSYSTEM-SPEC v1.0 共享目录 <dataRoot>/data/
+    # CONTRACT v2.3 共享目录 <dataRoot>/data/
     add("data-root", os.path.join(get_data_root(), "data"))
 
     for kind, base in (
-        ("datahub", os.path.join(parent, "StarRail-DataHub")),
+        ("coredata", os.path.join(parent, "StarRailCore", "dist")),
+        ("magicdata", os.path.join(parent, "StarRailMagicData", "web")),
         ("magicdata", os.path.join(parent, "StarRail-MagicData", "web")),
         ("magicdata", os.path.join(parent, "StarRail MagicData", "web")),
         ("sibling-data", os.path.join(parent, "data")),
@@ -240,6 +241,7 @@ def find_inventory_path(app_dir: str | None = None) -> str:
         candidates.append(os.path.join(env_dir, "inventory.json"))
     candidates.extend([
         os.path.join(parent, "data", "inventory.json"),
+        os.path.join(parent, "StarRailMagicData", "data", "inventory.json"),
         os.path.join(parent, "StarRail-MagicData", "data", "inventory.json"),
         os.path.join(parent, "StarRail MagicData", "data", "inventory.json"),
         os.path.join(get_local_hub_dir(), "data", "inventory.json"),

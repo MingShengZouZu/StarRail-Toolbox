@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""StarRail-Toolbox 崩铁统一工具箱主程序入口。
+"""StarRailToolbox 崩铁统一工具箱主程序入口。
 
 特性：
   - 微内核桌面壳：Python + pywebview (Edge WebView2) 无边框居中窗口、单实例前置；
@@ -709,7 +709,7 @@ def create_http_server(port: int, state: ToolboxState, web_dir: str):
 
 def main(argv=None) -> int:
     _safe_stdout()
-    parser = argparse.ArgumentParser(description="StarRail-Toolbox 崩铁统一工具箱")
+    parser = argparse.ArgumentParser(description="StarRailToolbox 崩铁统一工具箱")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="本地 HTTP 端口（默认 8730）")
     parser.add_argument("--debug", action="store_true", help="开启 WebView DevTools 调试")
     parser.add_argument("--smoke-test", action="store_true", help="冒烟测试模式：验证窗口与 API 后自动退出")
