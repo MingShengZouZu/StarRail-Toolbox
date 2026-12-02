@@ -1,10 +1,10 @@
 {
   "schema": "starrail-toolbox-mirrors-v1",
   "updatedAt": "2026-11-28T00:00:00Z",
-  "remoteUrl": "https://raw.githubusercontent.com/MingShengZouZu/StarRail-Toolbox/main/config/mirrors.json",
+  "remoteUrl": "https://raw.githubusercontent.com/MingShengZouZu/StarRailToolbox/main/config/mirrors.json",
   "probeTimeoutSec": 4,
   "cacheTtlSec": 600,
-  "probeTarget": "https://raw.githubusercontent.com/MingShengZouZu/StarRail-Toolbox/main/module.json",
+  "probeTarget": "https://raw.githubusercontent.com/MingShengZouZu/StarRailToolbox/main/module.json",
   "sources": [
     {
       "id": "r2-cdn",

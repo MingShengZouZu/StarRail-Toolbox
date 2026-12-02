@@ -8,11 +8,11 @@
 
 多标签内嵌工作台 · 独立窗口一键切换 · 模块商店 · 国内多源测速下载 · `StarRailCore` 三层底库调度
 
-[![Release](https://img.shields.io/github/v/release/MingShengZouZu/StarRail-Toolbox?style=flat-square&color=e8c46a&label=Release)](https://github.com/MingShengZouZu/StarRail-Toolbox/releases/latest)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-3b82f6?style=flat-square)](https://github.com/MingShengZouZu/StarRail-Toolbox/releases/latest)
+[![Release](https://img.shields.io/github/v/release/MingShengZouZu/StarRailToolbox?style=flat-square&color=e8c46a&label=Release)](https://github.com/MingShengZouZu/StarRailToolbox/releases/latest)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-3b82f6?style=flat-square)](https://github.com/MingShengZouZu/StarRailToolbox/releases/latest)
 [![Python](https://img.shields.io/badge/Python-3.12%2B-3776ab?style=flat-square)](#%EF%B8%8F-开发测试与打包)
-[![Downloads](https://img.shields.io/github/downloads/MingShengZouZu/StarRail-Toolbox/total?style=flat-square&color=8b7bff&label=Downloads)](https://github.com/MingShengZouZu/StarRail-Toolbox/releases)
-[![CI](https://img.shields.io/github/actions/workflow/status/MingShengZouZu/StarRail-Toolbox/ci.yml?branch=main&style=flat-square&label=CI%20Tests)](https://github.com/MingShengZouZu/StarRail-Toolbox/actions/workflows/ci.yml)
+[![Downloads](https://img.shields.io/github/downloads/MingShengZouZu/StarRailToolbox/total?style=flat-square&color=8b7bff&label=Downloads)](https://github.com/MingShengZouZu/StarRailToolbox/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/MingShengZouZu/StarRailToolbox/ci.yml?branch=main&style=flat-square&label=CI%20Tests)](https://github.com/MingShengZouZu/StarRailToolbox/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/License-MIT-64748b?style=flat-square)](LICENSE)
 
 [界面预览](#-界面预览) · [生态全家桶](#-starrailhub-生态全家桶) · [核心功能与边界](#-核心功能与边界) · [快速开始](#-快速开始) · [开发与打包](#%EF%B8%8F-开发测试与打包) · [常见问题](#-常见问题-faq)
@@ -37,7 +37,7 @@
 
 | 模块 | 仓库 | 职责定位 | 默认本地端口 |
 | --- | --- | --- | --- |
-| **StarRailToolbox**（本仓库） | [MingShengZouZu/StarRail-Toolbox](https://github.com/MingShengZouZu/StarRail-Toolbox) | 统一模块管家、多源测速下载器、`StarRailCore` 底库调度与多标签工作台 | `127.0.0.1:8730` |
+| **StarRailToolbox**（本仓库） | [MingShengZouZu/StarRailToolbox](https://github.com/MingShengZouZu/StarRailToolbox) | 统一模块管家、多源测速下载器、`StarRailCore` 底库调度与多标签工作台 | `127.0.0.1:8730` |
 | **StarRailCore** | [MingShengZouZu/StarRailCore](https://github.com/MingShengZouZu/StarRailCore) | 0 号纯数据与分层素材底库（`core-meta` / `icons-common` / `art-hd`）及契约总源 | 无（纯数据包） |
 | **StarRailMagicData** | [MingShengZouZu/StarRailMagicData](https://github.com/MingShengZouZu/StarRailMagicData) | 纯视觉图鉴观察前端（角色 / 光锥 / 遗器 / 材料，零内置数据） | `127.0.0.1:8731` |
 | **StarRailCalc** | [MingShengZouZu/StarRail-Calc](https://github.com/MingShengZouZu/StarRail-Calc) | 独立养成计算与刷取规划工作台（材料核算、背包与体力联动） | `127.0.0.1:8732` |
@@ -64,7 +64,7 @@
 
 ### 方式一：下载成品桌面版（推荐 · 开箱即用）
 
-1. 前往 [**GitHub Releases 最新版本页**](https://github.com/MingShengZouZu/StarRail-Toolbox/releases/latest)，下载完整绿色包 `StarRailToolbox-<版本>-release.zip`（首次安装）或轻量增量包 `StarRailToolbox-<版本>-app-patch.zip`（老版本覆盖升级）。
+1. 前往 [**GitHub Releases 最新版本页**](https://github.com/MingShengZouZu/StarRailToolbox/releases/latest)，下载完整绿色包 `StarRailToolbox-<版本>-release.zip`（首次安装）或轻量增量包 `StarRailToolbox-<版本>-app-patch.zip`（老版本覆盖升级）。
 2. 解压至任意非系统盘目录（支持中文路径）。
 3. 双击 `StarRailToolbox.exe`，确认管理员权限提示即可进入星穹黑金工作台；首次运行会自动读取或引导设置共享根目录 `<dataRoot>`（如 `D:\StarRailHubData`，指针存于 `%LOCALAPPDATA%\StarRailHub\bootstrap.json`）。
 
@@ -74,8 +74,8 @@
 ### 方式二：源码运行（开发者）
 
 ```powershell
-git clone https://github.com/MingShengZouZu/StarRail-Toolbox.git
-cd StarRail-Toolbox
+git clone https://github.com/MingShengZouZu/StarRailToolbox.git
+cd StarRailToolbox
 pip install -r requirements.txt
 python scripts/toolbox_app.py
 ```
