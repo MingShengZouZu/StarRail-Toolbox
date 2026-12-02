@@ -1,23 +1,64 @@
+/* ==========================================================================
+ * StarRailHub Design System v1（对齐 StarRailCore/docs/sr-tokens.css & CONTRACT v2.3 §8）
+ * ========================================================================== */
 :root {
-  --bg: #0b0f1a;
-  --bg-2: #0f1524;
-  --titlebar-bg: #080b14;
-  --surface: rgba(20, 26, 44, 0.72);
-  --surface-hover: rgba(28, 36, 60, 0.9);
-  --border: rgba(255, 255, 255, 0.075);
-  --border-strong: rgba(139, 123, 255, 0.38);
-  --text: #eef2ff;
-  --muted: #8b95b3;
-  --muted-2: #636d8a;
-  --accent: #8b7bff;
-  --accent-soft: rgba(139, 123, 255, 0.14);
-  --gold: #f2c97d;
-  --gold-soft: rgba(242, 201, 125, 0.14);
-  --ok: #34d399;
-  --warn: #fbbf24;
-  --danger: #f87171;
-  --radius: 12px;
-  --radius-sm: 8px;
+  color-scheme: dark;
+
+  /* 标准 --sr-* Token */
+  --sr-bg: #080b14;
+  --sr-bg-2: #0e1320;
+  --sr-surface: rgba(15, 20, 33, 0.84);
+  --sr-surface-hi: rgba(22, 28, 46, 0.92);
+  --sr-line: rgba(228, 195, 120, 0.16);
+  --sr-line-strong: rgba(228, 195, 120, 0.42);
+  --sr-txt: #edf0f7;
+  --sr-txt-2: #c6cfdf;
+  --sr-dim: #8f9bb2;
+  --sr-gold: #e4c378;
+  --sr-gold-hi: #f6e0a2;
+  --sr-gold-soft: rgba(228, 195, 120, 0.14);
+  --sr-tech: #6ea8fe;
+  --sr-tech-soft: rgba(110, 168, 254, 0.14);
+  --sr-ok: #34d399;
+  --sr-ok-soft: rgba(52, 211, 153, 0.14);
+  --sr-warn: #f5b95b;
+  --sr-warn-soft: rgba(245, 185, 91, 0.14);
+  --sr-danger: #ef6f7c;
+  --sr-danger-soft: rgba(239, 111, 124, 0.14);
+  --sr-r5: #e0b45c;
+  --sr-r4: #b07fe0;
+  --sr-r3: #5a9fd4;
+  --sr-r2: #6cbb8a;
+  --sr-r1: #8a8f99;
+  --sr-radius: 12px;
+  --sr-radius-sm: 8px;
+  --sr-radius-pill: 999px;
+  --sr-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --sr-ease-std: cubic-bezier(0.4, 0, 0.2, 1);
+  --sr-dur-fast: 150ms;
+  --sr-dur-mid: 240ms;
+  --sr-dur-slow: 360ms;
+
+  /* 既有组件变量别名映射至 --sr-* */
+  --bg: var(--sr-bg);
+  --bg-2: var(--sr-bg-2);
+  --titlebar-bg: rgba(8, 11, 20, 0.86);
+  --surface: var(--sr-surface);
+  --surface-hover: var(--sr-surface-hi);
+  --border: var(--sr-line);
+  --border-strong: var(--sr-line-strong);
+  --text: var(--sr-txt);
+  --muted: var(--sr-dim);
+  --muted-2: #68738b;
+  --accent: var(--sr-gold);
+  --accent-soft: var(--sr-gold-soft);
+  --gold: var(--sr-gold);
+  --gold-soft: var(--sr-gold-soft);
+  --ok: var(--sr-ok);
+  --warn: var(--sr-warn);
+  --danger: var(--sr-danger);
+  --radius: var(--sr-radius);
+  --radius-sm: var(--sr-radius-sm);
 }
 
 * {
@@ -26,13 +67,18 @@
   padding: 0;
 }
 
+html {
+  scrollbar-gutter: stable;
+  overflow-x: clip;
+}
+
 html, body {
   height: 100%;
-  background: var(--bg);
-  color: var(--text);
-  font-family: "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
-  font-size: 13.5px;
-  line-height: 1.5;
+  background: var(--sr-bg);
+  color: var(--sr-txt);
+  font-family: "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.55;
   overflow: hidden;
   user-select: none;
   -webkit-font-smoothing: antialiased;
@@ -43,11 +89,13 @@ html, body {
   flex-direction: column;
   height: 100vh;
   background:
-    radial-gradient(ellipse 60% 42% at 18% 0%, rgba(139, 123, 255, 0.09), transparent 70%),
-    var(--bg);
+    radial-gradient(ellipse 58% 40% at 16% 0%, rgba(228, 195, 120, 0.08), transparent 70%),
+    radial-gradient(ellipse 46% 36% at 88% 12%, rgba(110, 168, 254, 0.055), transparent 68%),
+    var(--sr-bg);
+  box-shadow: inset 0 0 0 1px rgba(228, 195, 120, 0.18);
 }
 
-/* ---------- Windows 资源管理器风格：一体化标签页标题栏 ---------- */
+/* ---------- Windows 资源管理器风格：一体化标签页标题栏（§8.3 Toolbox 档：42px） ---------- */
 .titlebar {
   height: 42px;
   padding: 0 6px 0 14px;
@@ -55,7 +103,8 @@ html, body {
   align-items: flex-end;
   gap: 8px;
   background: var(--titlebar-bg);
-  border-bottom: 1px solid var(--border);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--sr-line);
   flex-shrink: 0;
   position: relative;
 }
@@ -352,7 +401,7 @@ html, body {
   font-size: 11px;
   padding: 1px 6px;
   border-radius: 999px;
-  background: rgba(139, 123, 255, 0.28);
+  background: rgba(228, 195, 120, 0.26);
   color: #e2dcff;
 }
 
@@ -481,7 +530,7 @@ html, body {
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  border: 2.5px solid rgba(139, 123, 255, 0.22);
+  border: 2.5px solid rgba(228, 195, 120, 0.24);
   border-top-color: var(--accent);
   animation: spin 0.75s linear infinite;
 }
@@ -551,39 +600,45 @@ html, body {
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, #7c6cf6, #6150e5);
-  border-color: rgba(139, 123, 255, 0.5);
-  color: #fff;
+  background: linear-gradient(180deg, #f3d68f, #d7ae5a);
+  border-color: rgba(228, 195, 120, 0.6);
+  color: #14120c;
+  font-weight: 600;
 }
 
 .btn-primary:hover:not(:disabled) {
-  filter: brightness(1.08);
+  filter: brightness(1.06);
 }
 
 .btn-gold {
-  background: var(--gold-soft);
-  border-color: rgba(242, 201, 125, 0.36);
-  color: var(--gold);
+  background: var(--sr-gold-soft);
+  border-color: rgba(228, 195, 120, 0.36);
+  color: var(--sr-gold-hi);
 }
 
 .btn-gold:hover:not(:disabled) {
-  background: rgba(242, 201, 125, 0.22);
+  background: rgba(228, 195, 120, 0.22);
 }
 
 .btn-ghost {
-  background: transparent;
-  border-color: var(--border);
-  color: #cbd5f0;
+  background: rgba(15, 20, 33, 0.82);
+  border-color: var(--sr-line);
+  color: var(--sr-txt-2);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  border-color: var(--sr-line-strong);
+  color: var(--sr-txt);
 }
 
 .btn-danger {
-  background: rgba(248, 113, 113, 0.08);
-  border-color: rgba(248, 113, 113, 0.26);
-  color: #fca5a5;
+  background: var(--sr-danger-soft);
+  border-color: rgba(239, 111, 124, 0.4);
+  color: #ffd5d9;
 }
 
 .btn-danger:hover:not(:disabled) {
-  background: rgba(248, 113, 113, 0.18);
+  background: rgba(239, 111, 124, 0.24);
 }
 
 /* ---------- 方案 A：我的模块（大图标视觉启动磁贴） ---------- */
@@ -596,9 +651,9 @@ html, body {
 .launch-tile {
   position: relative;
   background:
-    radial-gradient(circle at 50% 24%, rgba(139, 123, 255, 0.12), transparent 68%),
-    var(--surface);
-  border: 1px solid var(--border);
+    radial-gradient(circle at 50% 24%, rgba(228, 195, 120, 0.1), transparent 68%),
+    var(--sr-surface);
+  border: 1px solid var(--sr-line);
   border-radius: 16px;
   padding: 30px 22px 24px;
   display: flex;
@@ -607,16 +662,16 @@ html, body {
   text-align: center;
   gap: 12px;
   cursor: pointer;
-  transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+  transition: transform var(--sr-dur-fast) var(--sr-ease-out), border-color var(--sr-dur-fast) ease, background var(--sr-dur-fast) ease, box-shadow var(--sr-dur-fast) ease;
 }
 
 .launch-tile:hover {
   transform: translateY(-3px);
-  border-color: rgba(139, 123, 255, 0.44);
+  border-color: var(--sr-line-strong);
   background:
-    radial-gradient(circle at 50% 24%, rgba(139, 123, 255, 0.2), transparent 68%),
-    var(--surface-hover);
-  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.32);
+    radial-gradient(circle at 50% 24%, rgba(228, 195, 120, 0.18), transparent 68%),
+    var(--sr-surface-hi);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.36);
 }
 
 .launch-tile.live {
@@ -1028,8 +1083,8 @@ html, body {
 }
 
 .mode-card:hover {
-  border-color: rgba(139, 123, 255, 0.35);
-  background: rgba(255, 255, 255, 0.045);
+  border-color: var(--sr-line-strong);
+  background: rgba(228, 195, 120, 0.06);
 }
 
 .mode-card.active {
@@ -1207,14 +1262,69 @@ html, body {
   border-color: rgba(248, 113, 113, 0.5);
 }
 
+/* 等宽数字（§8.2 强制） */
+.stat-num, .store-ver, .chip-count, .badge, .tag, .mirror-table td, .kv .v {
+  font-variant-numeric: tabular-nums;
+}
+
+/* StarRailCore 三层底库分包列表 */
+.pack-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.pack-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--sr-radius-sm);
+  border: 1px solid var(--sr-line);
+  background: rgba(8, 11, 20, 0.45);
+}
+
+.pack-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.pack-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sr-txt);
+}
+
+.pack-desc {
+  font-size: 12px;
+  color: var(--sr-dim);
+  margin-top: 2px;
+}
+
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(228, 195, 120, 0.22);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(228, 195, 120, 0.44);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

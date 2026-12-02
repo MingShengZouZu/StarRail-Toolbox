@@ -5,6 +5,7 @@ import json
 import os
 import time
 
+from core.coredata import inspect_local_packs
 from core.paths import (
     find_core_data_dir,
     find_inventory_path,
@@ -93,11 +94,17 @@ def get_datahub_status(app_dir: str | None = None) -> dict:
                 inv_info["source"] = str(inv.get("source") or "")
                 stam = inv.get("stamina")
                 if isinstance(stam, dict):
-                    cur = stam.get("current", 0)
-                    mx = stam.get("max", 240)
-                    resv = stam.get("reserve")
+                    cur = stam.get("power", stam.get("current", 0))
+                    mx = stam.get("powerMax", stam.get("max", 300))
+                    resv = stam.get("reservedPower", stam.get("reserve"))
+                    fuel = stam.get("fuel")
                     inv_info["stamina"] = stam
-                    inv_info["staminaText"] = f"{cur}/{mx}" + (f"（后备 {resv}）" if resv is not None else "")
+                    extras = []
+                    if resv is not None:
+                        extras.append(f"后备 {resv}")
+                    if fuel is not None:
+                        extras.append(f"燃料 {fuel}")
+                    inv_info["staminaText"] = f"{cur}/{mx}" + (f"（{' · '.join(extras)}）" if extras else "")
                 elif stam is not None:
                     inv_info["stamina"] = stam
                     inv_info["staminaText"] = str(stam)
@@ -113,10 +120,29 @@ def get_datahub_status(app_dir: str | None = None) -> dict:
             except OSError:
                 pass
 
+    # 共享刷取计划（user/farm_plan.json）
+    farm_plan_path = os.path.join(dr_info["dataRoot"], "user", "farm_plan.json")
+    farm_plan = {"path": farm_plan_path, "exists": False, "rows": 0, "rev": 0, "updatedAt": ""}
+    if os.path.isfile(farm_plan_path):
+        try:
+            with open(farm_plan_path, encoding="utf-8") as f:
+                fp = json.load(f)
+            if isinstance(fp, dict):
+                farm_plan["exists"] = True
+                farm_plan["rows"] = len(fp.get("rows") or [])
+                farm_plan["rev"] = int(fp.get("rev") or 0)
+                farm_plan["updatedAt"] = str(fp.get("updatedAt") or "")
+        except Exception:
+            pass
+
+    effective_data_dir = data_dir or os.path.join(dr_info["dataRoot"], "data")
+    core_packs = inspect_local_packs(effective_data_dir)
+
     return {
         "ready": ready,
         "sourceKind": source_kind,
         "dataDir": data_dir,
+        "effectiveDataDir": effective_data_dir,
         "dataRoot": dr_info["dataRoot"],
         "dataRootSource": dr_info["source"],
         "bootstrapConfigured": dr_info["bootstrapConfigured"],
@@ -124,5 +150,7 @@ def get_datahub_status(app_dir: str | None = None) -> dict:
         "hubParentDir": get_hub_parent_dir(root),
         "envDataDir": (os.environ.get("STARRAIL_DATA_DIR") or "").strip(),
         "stats": stats,
+        "corePacks": core_packs,
         "inventory": inv_info,
+        "farmPlan": farm_plan,
     }

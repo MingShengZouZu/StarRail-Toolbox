@@ -1,13 +1,14 @@
 {
   "id": "toolbox",
-  "name": "星穹统一工具箱",
+  "name": "StarRailToolbox（统一工具箱）",
   "version": "0.1.0",
-  "description": "《崩坏：星穹铁道》微内核统一工具箱：模块商店、多源测速下载、断点续传、SHA256 校验、平级独立模块启动与共享底库管理。",
-  "repo": "MingShengZouZu/StarRail-Toolbox",
+  "description": "《崩坏：星穹铁道》StarRailHub 微内核统一工具箱：多标签内嵌工作台、模块商店、多源测速下载、SHA256 校验与 StarRailCore 三层底库调度。",
+  "repo": "MingShengZouZu/StarRailToolbox",
   "type": "standalone-app",
   "launcher": "scripts/toolbox_app.py",
-  "exe": "StarRail-Toolbox.exe",
+  "exe": "StarRailToolbox.exe",
+  "icon": "web/assets/app.svg",
   "port": 8730,
   "requires": [],
-  "optional": ["core-data"]
+  "optional": ["core-meta"]
 }

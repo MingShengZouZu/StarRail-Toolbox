@@ -28,6 +28,13 @@ if not getattr(sys, "frozen", False):
     if _PROJECT_ROOT not in sys.path:
         sys.path.insert(0, _PROJECT_ROOT)
 
+from core.coredata import (
+    PACK_ORDER,
+    compute_required_packs,
+    fetch_remote_manifest,
+    plan_pack_sync,
+    sync_core_packs,
+)
 from core.datahub import get_datahub_status
 from core.downloader import TaskManager
 from core.installer import install_from_github, install_from_zip, uninstall_module
@@ -59,13 +66,13 @@ from core.registry import (
 )
 from core.settings import load_settings, record_module_usage, save_settings
 
-WINDOW_TITLE = "星穹统一工具箱 - StarRail-Toolbox"
+WINDOW_TITLE = "StarRailToolbox — 星穹统一工具箱"
 SERVER_NAME = "toolbox_app.py"
 DEFAULT_PORT = 8730
 WIN_WIDTH = 1180
 WIN_HEIGHT = 760
 WIN_MIN_SIZE = (900, 620)
-BG_COLOR = "#0b0f1a"
+BG_COLOR = "#080b14"
 
 MIME = {
     ".html": "text/html; charset=utf-8",
@@ -371,6 +378,51 @@ class ToolboxState:
         threading.Thread(target=_worker, name=f"sr-dl-{mod_id}", daemon=True).start()
         return {"ok": True, "taskId": tid, "moduleId": mod_id}
 
+    def start_coredata_sync_task(self, packs: list[str] | None = None) -> dict:
+        """异步同步 StarRailCore 三层底库分包（对齐 CONTRACT.md v2.3 §3.3）。"""
+        dh = get_datahub_status(self.app_dir)
+        data_dir = dh.get("effectiveDataDir") or os.path.join(dh["dataRoot"], "data")
+        if packs:
+            target_packs = [p for p in PACK_ORDER if p in packs]
+        else:
+            installed_mods = [m for m in list_modules(app_dir=self.app_dir) if m.get("installed")]
+            target_packs = compute_required_packs(installed_mods)
+        if not target_packs:
+            target_packs = ["core-meta"]
+
+        tid, cancel_ev = self.tasks.create_task("core", "StarRailCore 共享底库", action="sync")
+
+        def _worker():
+            try:
+                def _cb(ev: dict):
+                    self.tasks.update(
+                        tid,
+                        phase=ev.get("phase") or "downloading",
+                        percent=ev.get("percent") or 0,
+                        downloaded=ev.get("downloaded") or 0,
+                        total=ev.get("total") or 0,
+                        speedBps=ev.get("speedBps") or 0,
+                        mirrorName=ev.get("mirrorName") or "",
+                        message=ev.get("message") or "",
+                    )
+
+                res = sync_core_packs(
+                    data_dir=data_dir,
+                    target_packs=target_packs,
+                    app_dir=self.app_dir,
+                    mirror_mgr=self.mirrors,
+                    progress_cb=_cb,
+                    cancel_event=cancel_ev,
+                )
+                self.tasks.finish(tid, res)
+            except InterruptedError as e:
+                self.tasks.fail(tid, str(e), cancelled=True)
+            except Exception as e:
+                self.tasks.fail(tid, str(e), cancelled=False)
+
+        threading.Thread(target=_worker, name="sr-coredata-sync", daemon=True).start()
+        return {"ok": True, "taskId": tid, "targetPacks": target_packs, "dataDir": data_dir}
+
     def focus_window(self):
         win = self.win_ref[0]
         if win is not None:
@@ -411,6 +463,10 @@ def create_http_server(port: int, state: ToolboxState, web_dir: str):
             self.wfile.write(data)
 
         def _check_csrf(self) -> bool:
+            host = (self.headers.get("Host") or "").strip().lower()
+            if host and not (host.startswith("127.0.0.1:") or host.startswith("localhost:") or host in ("127.0.0.1", "localhost")):
+                self._send_json(403, {"ok": False, "error": "非法的本地 Host（拒绝 DNS Rebinding）"})
+                return False
             if self.headers.get("X-SR-Request") != "1":
                 self._send_json(403, {"ok": False, "error": "缺少 X-SR-Request 安全请求头"})
                 return False
@@ -418,6 +474,12 @@ def create_http_server(port: int, state: ToolboxState, web_dir: str):
             if origin and not origin.startswith(("http://127.0.0.1:", "http://localhost:")):
                 self._send_json(403, {"ok": False, "error": "非法的本地 Origin"})
                 return False
+            clen = int(self.headers.get("Content-Length") or 0)
+            if clen > 0:
+                ctype = (self.headers.get("Content-Type") or "").lower()
+                if "application/json" not in ctype:
+                    self._send_json(415, {"ok": False, "error": "本地写接口仅接受 application/json"})
+                    return False
             return True
 
         def _read_json_body(self) -> dict:
@@ -472,6 +534,26 @@ def create_http_server(port: int, state: ToolboxState, web_dir: str):
 
             if path == "/api/datahub":
                 self._send_json(200, {"ok": True, **get_datahub_status(state.app_dir)})
+                return
+
+            if path == "/api/coredata/check":
+                try:
+                    dh = get_datahub_status(state.app_dir)
+                    data_dir = dh.get("effectiveDataDir") or os.path.join(dh["dataRoot"], "data")
+                    remote = fetch_remote_manifest(app_dir=state.app_dir, mirror_mgr=state.mirrors)
+                    installed_mods = [m for m in list_modules(app_dir=state.app_dir) if m.get("installed")]
+                    req_packs = compute_required_packs(installed_mods)
+                    needed = plan_pack_sync(data_dir, remote["manifest"], req_packs)
+                    self._send_json(200, {
+                        "ok": True,
+                        "remoteVersion": str(remote["manifest"].get("version") or ""),
+                        "gameVersion": str(remote["manifest"].get("gameVersion") or ""),
+                        "requiredPacks": req_packs,
+                        "needed": needed,
+                        "remotePacks": remote["manifest"].get("packs") or {},
+                    })
+                except Exception as e:
+                    self._send_json(502, {"ok": False, "error": str(e)})
                 return
 
             parts_get = [p for p in path.split("/") if p]
@@ -542,6 +624,12 @@ def create_http_server(port: int, state: ToolboxState, web_dir: str):
                     new_root = str(body.get("dataRoot") or "").strip()
                     bs = write_bootstrap(new_root)
                     self._send_json(200, {"ok": True, "bootstrap": bs, **get_datahub_status(state.app_dir)})
+                    return
+
+                if path == "/api/coredata/sync":
+                    packs = body.get("packs") if isinstance(body.get("packs"), list) else None
+                    res = state.start_coredata_sync_task(packs=packs)
+                    self._send_json(200, res)
                     return
 
                 if path == "/api/settings":

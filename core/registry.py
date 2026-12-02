@@ -84,6 +84,19 @@ def read_registry(app_dir: str | None = None) -> list[dict]:
     return [m for m in (mods or []) if isinstance(m, dict) and is_valid_id(m.get("id", ""))]
 
 
+def read_core_data_config(app_dir: str | None = None) -> dict:
+    """读取注册表顶层的 StarRailCore 0 号纯数据底库配置。"""
+    data = read_registry_raw(app_dir)
+    cd = data.get("coreData") if isinstance(data, dict) else None
+    if not isinstance(cd, dict):
+        cd = {}
+    return {
+        "repo": str(cd.get("repo") or "MingShengZouZu/StarRailCore"),
+        "manifestAsset": str(cd.get("manifestAsset") or "manifest.json"),
+        "mirrors": list(cd.get("mirrors") or ["https://ghfast.top/", "https://ghproxy.net/", ""]),
+    }
+
+
 def read_toolbox_manifest(app_dir: str | None = None) -> dict:
     root = os.path.abspath(app_dir or get_app_dir())
     res_root = get_resource_dir()

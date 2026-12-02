@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>星穹统一工具箱 - StarRail-Toolbox</title>
+  <title>StarRailToolbox — 星穹统一工具箱</title>
   <link rel="icon" type="image/x-icon" href="assets/app.ico" />
   <link rel="stylesheet" href="style.css" />
 </head>
@@ -12,8 +12,8 @@
     <!-- Windows 资源管理器风格：一体化多标签标题栏 -->
     <header class="titlebar pywebview-drag-region">
       <div class="tb-brand">
-        <img class="tb-logo" src="assets/app.svg" alt="StarRail-Toolbox" />
-        <span class="tb-title">StarRail-Toolbox</span>
+        <img class="tb-logo" src="assets/app.svg" alt="StarRailToolbox" />
+        <span class="tb-title">StarRailToolbox</span>
       </div>
 
       <!-- 打开的模块标签页栏 -->
@@ -129,7 +129,8 @@
             <div class="head-actions">
               <button class="btn btn-ghost" id="btn-set-dataroot">更改数据目录</button>
               <button class="btn btn-ghost" id="btn-refresh-datahub">重新检测</button>
-              <button class="btn btn-primary" id="btn-open-datadir">打开目录</button>
+              <button class="btn btn-ghost" id="btn-open-datadir">打开目录</button>
+              <button class="btn btn-primary" id="btn-sync-coredata">同步底库</button>
             </div>
           </div>
           <div class="datahub-panel" id="datahub-panel"></div>
@@ -194,7 +195,7 @@
             <div class="settings-title">关于</div>
             <div class="about-row">
               <div class="about-info">
-                <strong>StarRail-Toolbox</strong>
+                <strong>StarRailToolbox</strong>
                 <span class="about-ver" id="tb-version">v0.1.0</span>
                 <span class="about-path" id="about-hub-dir"></span>
               </div>

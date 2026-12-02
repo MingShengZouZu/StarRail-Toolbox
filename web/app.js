@@ -458,29 +458,51 @@
     const panel = $("#datahub-panel");
     const st = d.stats || {};
     const inv = d.inventory || {};
+    const fp = d.farmPlan || {};
+    const cp = d.corePacks || {};
+    const packs = cp.packs || [];
+
+    const packRowsHtml = packs.map((p) => {
+      const badge = p.installed
+        ? `<span class="tag tag-ok">已就绪</span>`
+        : `<span class="tag">未下载</span>`;
+      const verTag = p.version ? `<span class="tag">v${esc(p.version)}</span>` : "";
+      const btnText = p.installed ? "校验更新" : "立即下载";
+      return `
+        <div class="pack-row">
+          <div class="pack-info">
+            <div class="pack-title">${esc(p.name)} ${badge} ${verTag}</div>
+            <div class="pack-desc">${esc(p.desc)}</div>
+          </div>
+          <button class="btn btn-ghost btn-sm" data-sync-pack="${esc(p.id)}">${btnText}</button>
+        </div>
+      `;
+    }).join("");
+
     panel.innerHTML = `
       <div class="info-card">
-        <h3>共享数据底库</h3>
+        <h3>StarRailCore 共享数据底库 ${cp.version ? `<span class="tag tag-accent">v${esc(cp.version)}</span>` : ""}</h3>
         <div class="stat-row">
           <div class="stat-box"><div class="stat-num">${st.characters || 0}</div><div class="stat-lbl">角色</div></div>
           <div class="stat-box"><div class="stat-num">${st.lightCones || 0}</div><div class="stat-lbl">光锥</div></div>
           <div class="stat-box"><div class="stat-num">${st.relics || 0}</div><div class="stat-lbl">遗器</div></div>
           <div class="stat-box"><div class="stat-num">${st.items || 0}</div><div class="stat-lbl">材料</div></div>
         </div>
-        <div class="kv-list">
+        <div class="pack-list">${packRowsHtml}</div>
+        <div class="kv-list" style="margin-top:12px;">
           <div class="kv"><span class="k">状态</span><span class="v">${d.ready ? "已就绪" : "未就绪"}</span></div>
           <div class="kv"><span class="k">共享根目录</span><span class="v">${esc(d.dataRoot || "—")}</span></div>
-          <div class="kv"><span class="k">底库路径</span><span class="v">${esc(d.dataDir || "—")}</span></div>
-          <div class="kv"><span class="k">更新时间</span><span class="v">${esc(st.updatedAt || "—")}</span></div>
+          <div class="kv"><span class="k">底库路径</span><span class="v">${esc(d.effectiveDataDir || d.dataDir || "—")}</span></div>
+          <div class="kv"><span class="k">更新时间</span><span class="v">${esc(cp.updatedAt || st.updatedAt || "—")}</span></div>
         </div>
       </div>
 
       <div class="info-card">
-        <h3>背包与开拓力存档</h3>
+        <h3>共享用户存档（背包 / 开拓力 / 刷取计划）</h3>
         <div class="kv-list">
-          <div class="kv"><span class="k">状态</span><span class="v">${inv.exists ? "已同步" : "尚未生成"}</span></div>
-          <div class="kv"><span class="k">材料条目</span><span class="v">${inv.itemCount || 0} 项</span></div>
+          <div class="kv"><span class="k">背包库存</span><span class="v">${inv.exists ? `已同步（${inv.itemCount || 0} 项）` : "尚未生成"}</span></div>
           <div class="kv"><span class="k">开拓力</span><span class="v">${esc(inv.staminaText || "—")}</span></div>
+          <div class="kv"><span class="k">刷取计划</span><span class="v">${fp.exists ? `已就绪（${fp.rows || 0} 条路线）` : "尚未生成"}</span></div>
           <div class="kv"><span class="k">最近写入</span><span class="v">${esc(inv.updatedAt || "—")}</span></div>
           <div class="kv"><span class="k">文件路径</span><span class="v">${esc(inv.path || "—")}</span></div>
         </div>
@@ -791,6 +813,31 @@
       state.datahub = await api("/api/datahub");
       renderDatahub();
       toast("已刷新共享数据状态", "ok");
+    });
+
+    $("#btn-sync-coredata").addEventListener("click", async () => {
+      try {
+        await api("/api/coredata/sync", { method: "POST", body: {} });
+        toast("已加入 StarRailCore 底库同步队列", "ok");
+        switchView("tasks");
+        pollTasks();
+      } catch (e) {
+        toast(e.message, "err");
+      }
+    });
+
+    $("#datahub-panel").addEventListener("click", async (e) => {
+      const btn = e.target.closest("[data-sync-pack]");
+      if (!btn) return;
+      const pid = btn.dataset.syncPack;
+      try {
+        await api("/api/coredata/sync", { method: "POST", body: { packs: [pid] } });
+        toast(`已加入分包 ${pid} 同步队列`, "ok");
+        switchView("tasks");
+        pollTasks();
+      } catch (err) {
+        toast(err.message, "err");
+      }
     });
     $("#btn-open-datadir").addEventListener("click", async () => {
       const p = state.datahub?.dataDir || state.datahub?.dataRoot || state.hubParentDir;

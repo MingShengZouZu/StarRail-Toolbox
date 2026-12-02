@@ -45,7 +45,7 @@ def test_atomic_install_and_uninstall(tmp_path, monkeypatch):
     assert res["ok"] is True
     assert res["version"] == "1.2.1"
 
-    target = hub / "StarRail-Calc"
+    target = hub / "StarRailCalc"
     assert (target / "module.json").is_file()
     assert (target / "calc_app.py").is_file()
     # 路径穿越文件必须被丢弃
