@@ -5,7 +5,7 @@
     magicdata: "角色、光锥与遗器离线图鉴",
     calc: "角色与光锥养成材料规划",
     ocr: "背包材料与开拓力自动识别",
-    datahub: "生态共享数据与素材底库",
+    runner: "消费刷取计划，驱动外部小助手",
   };
 
   const state = {
@@ -23,7 +23,11 @@
       defaultOpenMode: "embedded",
       sidebarCompact: false,
     },
+    appVersion: "0.2.0",
     hubParentDir: "",
+    selfUpdateCheck: null,
+    selfUpdateState: null,
+    selfUpdateTimer: null,
   };
 
   const $ = (sel) => document.querySelector(sel);
@@ -275,7 +279,10 @@
     }
 
     grid.innerHTML = installed.map((m) => {
-      const isLive = Boolean(state.embeddedFrames[m.id] || m.running);
+      const isEmbedded = Boolean(state.embeddedFrames[m.id]);
+      const isLive = Boolean(isEmbedded || m.running);
+      const ctaText = isEmbedded ? "切到标签" : (m.running ? "聚焦窗口" : "打开");
+      const metaHint = [m.version ? `v${m.version}` : "", m.port ? `:${m.port}` : ""].filter(Boolean).join(" · ");
       return `
         <div class="launch-tile ${isLive ? "live" : ""}" data-tile-open="${esc(m.id)}" role="button" tabindex="0">
           ${isLive ? `<span class="tile-live-dot" title="运行中"></span>` : ""}
@@ -285,6 +292,10 @@
           </div>
           <div class="tile-name">${esc(m.name)}</div>
           <div class="tile-sub">${esc(getShortTagline(m))}</div>
+          <div class="tile-footer">
+            <span class="tile-launch-pill">${ctaText}</span>
+          </div>
+          ${metaHint ? `<span class="tile-ver-hint">${esc(metaHint)}</span>` : ""}
         </div>
       `;
     }).join("");
@@ -605,7 +616,11 @@
   async function loadAll() {
     const jobs = [
       api("/api/status").then((st) => {
-        $("#tb-version").textContent = `v${st.version || "0.1.0"}`;
+        const ver = st.version || "0.2.0";
+        state.appVersion = ver;
+        $("#tb-version").textContent = `v${ver}`;
+        const topVer = $("#tb-ver-txt");
+        if (topVer) topVer.textContent = `v${ver}`;
         state.hubParentDir = st.hubParentDir || "";
         renderSettings();
       }),
@@ -840,12 +855,12 @@
           const packs = packsRaw ? packsRaw.split(",").filter(Boolean) : undefined;
           await api("/api/coredata/sync", {
             method: "POST",
-            body: JSON.stringify({ packs, switchMirror: true }),
+            body: { packs, switchMirror: true },
           }).catch((err) => toast(err.message, "err"));
         } else {
           await api(`/api/modules/${modId}/install`, {
             method: "POST",
-            body: JSON.stringify({ switchMirror: true }),
+            body: { switchMirror: true },
           }).catch((err) => toast(err.message, "err"));
         }
         toast("已切换镜像并重新启动下载", "ok");
@@ -957,10 +972,265 @@
     $("#btn-open-hub").addEventListener("click", async () => {
       await api("/api/open-dir", { method: "POST", body: { path: state.hubParentDir } }).catch((e) => toast(e.message, "err"));
     });
+
+    // 本体自更新入口（顶栏版本号徽标 + 设置页「关于与本体更新」）
+    $("#tb-ver-badge")?.addEventListener("click", () => openSelfUpdateModal());
+    $("#btn-app-check")?.addEventListener("click", () => checkSelfUpdate(true));
+    $("#btn-app-update")?.addEventListener("click", () => openSelfUpdateModal(true));
+    $("#btn-modal-su-close")?.addEventListener("click", () => closeSelfUpdateModal());
+    $("#modal-self-update")?.addEventListener("click", (e) => {
+      if (e.target === $("#modal-self-update")) closeSelfUpdateModal();
+    });
+
+    // 自更新操作委托（弹窗与设置内联面板共用）
+    const handleSelfUpdateAction = async (e) => {
+      const actBtn = e.target.closest("[data-su-act]");
+      if (!actBtn) return;
+      const act = actBtn.dataset.suAct;
+      if (act === "check") {
+        await checkSelfUpdate(true);
+      } else if (act === "update") {
+        await startSelfUpdate(false);
+      } else if (act === "retry") {
+        await startSelfUpdate(true);
+      } else if (act === "cancel") {
+        await api("/api/app/update/cancel", { method: "POST" }).catch((err) => toast(err.message, "err"));
+        await pollSelfUpdateStatus();
+      } else if (act === "restart") {
+        actBtn.disabled = true;
+        actBtn.textContent = "正在安全重启…";
+        await api("/api/app/restart", { method: "POST" }).catch((err) => {
+          actBtn.disabled = false;
+          actBtn.textContent = "立即安全重启";
+          toast(err.message, "err");
+        });
+      } else if (act === "open-release") {
+        const url = actBtn.dataset.url || state.selfUpdateCheck?.releaseUrl || "https://github.com/MingShengZouZu/StarRailToolbox/releases/latest";
+        await api("/api/open-url", { method: "POST", body: { url } }).catch((err) => toast(err.message, "err"));
+      }
+    };
+    $("#modal-self-update")?.addEventListener("click", handleSelfUpdateAction);
+    $("#self-update-inline")?.addEventListener("click", handleSelfUpdateAction);
+  }
+
+  /* ---------- 本体自更新闭环（对齐 CONTRACT.md §5.4） ---------- */
+  function buildSelfUpdateProgressHtml(st) {
+    if (!st || st.status === "idle") return "";
+    const stageBadge = {
+      connecting: "连接镜像",
+      downloading: "下载中",
+      verifying: "SHA256 校验",
+      extracting: "备份并应用补丁",
+      done: "已完成",
+      error: "失败",
+      cancelled: "已取消",
+    };
+    const stage = st.stage || "connecting";
+    const isRunning = st.status === "running" && !st.done;
+    const isError = st.status === "error" || stage === "error";
+    const isCancelled = st.status === "cancelled" || stage === "cancelled";
+    const dlDone = Number(st.downloadedBytes || 0);
+    const dlTotal = Number(st.totalBytes || 0);
+    const speedBps = Number(st.speedBps || 0);
+    const pct = Math.max(0, Math.min(100, Number(st.percent || 0)));
+    const indeterminate = isRunning && (
+      stage === "connecting" || stage === "verifying" || stage === "extracting" || (stage === "downloading" && dlTotal <= 0 && pct <= 0)
+    );
+    const sizeText = dlTotal > 0 ? `${fmtBytes(dlDone)} / ${fmtBytes(dlTotal)}` : (dlDone > 0 ? fmtBytes(dlDone) : "");
+    const speedText = speedBps > 0 ? `${fmtBytes(speedBps)}/s` : "";
+    const pctText = indeterminate ? "…" : `${pct.toFixed(1)}%`;
+    const statsText = [sizeText, speedText, pctText].filter(Boolean).join(" · ");
+    const labelText = st.error ? `错误：${st.error}` : (st.stageLabel || stageBadge[stage] || "");
+    const stageCls = isError ? "tag tag-error" : (stage === "done" ? "tag tag-running" : "tag");
+
+    return `
+      <div class="task-card${isError ? " is-error" : ""}">
+        <div class="task-top">
+          <div class="task-head">
+            <span class="${stageCls}">${esc(stageBadge[stage] || stage)}</span>
+            ${st.mirror ? `<span class="tag tag-mirror">${esc(st.mirror)}</span>` : ""}
+          </div>
+          <div class="task-actions">
+            ${isRunning ? `<button class="btn btn-danger btn-sm" data-su-act="cancel">取消</button>` : ""}
+            ${(isError || isCancelled) ? `<button class="btn btn-ghost btn-sm" data-su-act="retry">切换镜像重试</button>` : ""}
+            ${st.needRestart ? `<button class="btn btn-primary btn-sm" data-su-act="restart">立即安全重启</button>` : ""}
+          </div>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill${indeterminate ? " is-indeterminate" : ""}${isError ? " is-error" : ""}" style="width:${pct.toFixed(1)}%"></div>
+        </div>
+        <div class="task-meta">
+          <span class="task-label${isError ? " is-error" : ""}" title="${esc(labelText)}">${esc(labelText)}</span>
+          <span class="task-stats">${esc(statsText)}</span>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderSelfUpdateUI() {
+    const info = state.selfUpdateCheck;
+    const st = state.selfUpdateState;
+    const hasUpdate = Boolean(info && info.ok && info.hasUpdate);
+
+    // 顶栏与侧栏星轨金点（静默提示，不弹窗强行打断）
+    $("#dot-app-update-top").hidden = !hasUpdate;
+    $("#dot-app-update-nav").hidden = !hasUpdate;
+    $("#tb-ver-badge")?.classList.toggle("has-update", hasUpdate);
+
+    // 设置页「关于与本体更新」摘要
+    const pill = $("#about-update-status");
+    const updBtn = $("#btn-app-update");
+    if (pill) {
+      pill.classList.toggle("has-update", hasUpdate);
+      if (!info) {
+        pill.textContent = "等待检测版本";
+      } else if (!info.ok) {
+        pill.textContent = "暂无法连接 GitHub";
+      } else if (hasUpdate) {
+        pill.textContent = info.devMode
+          ? `发现新版 v${info.latestVersion}（开发仓请 git pull）`
+          : `发现新版本 v${info.latestVersion}`;
+      } else {
+        pill.textContent = "已是最新版本";
+      }
+    }
+    if (updBtn) {
+      updBtn.hidden = !(hasUpdate && !info.devMode);
+    }
+
+    // 设置页内联进度面板
+    const inlineBox = $("#self-update-inline");
+    if (inlineBox) {
+      if (st && st.status !== "idle") {
+        inlineBox.hidden = false;
+        inlineBox.innerHTML = buildSelfUpdateProgressHtml(st);
+      } else {
+        inlineBox.hidden = true;
+        inlineBox.innerHTML = "";
+      }
+    }
+
+    // 模态弹窗渲染
+    const modal = $("#modal-self-update");
+    if (modal && !modal.hidden) {
+      const verLine = $("#modal-su-ver-line");
+      const body = $("#modal-su-body");
+      const foot = $("#modal-su-foot");
+      const curVer = info?.currentVersion || state.appVersion;
+      if (verLine) {
+        verLine.textContent = hasUpdate
+          ? `当前版本 v${curVer}  →  最新版本 v${info.latestVersion}`
+          : `当前版本 v${curVer}`;
+      }
+      const parts = [];
+      if (!info) {
+        parts.push(`<div class="empty-box" style="padding:24px;">正在查询 GitHub Releases 最新版本…</div>`);
+      } else if (!info.ok) {
+        parts.push(`<div class="task-label is-error">${esc(info.error || "检查更新失败")}</div>`);
+      } else if (!hasUpdate) {
+        parts.push(`<div style="font-size:13px;color:var(--sr-txt-2);">当前已是最新版本 <strong>v${esc(curVer)}</strong>，无需更新。</div>`);
+      } else {
+        if (info.devMode) {
+          parts.push(`<div class="tag tag-accent" style="align-self:flex-start;">检测到本地源码开发仓（含 .git），已禁止覆盖，请使用 git pull 更新</div>`);
+        } else if (!info.hasPatch) {
+          parts.push(`<div style="font-size:12.5px;color:var(--sr-warn);">v${esc(info.latestVersion)} 包含底层运行时变更，暂无增量补丁包，请前往下载最新完整绿色包。</div>`);
+        } else {
+          const sizeHint = info.patchSize ? `（增量补丁 ${fmtBytes(info.patchSize)}，自动校验 SHA256 与失败回滚）` : "";
+          parts.push(`<div style="font-size:12.5px;color:var(--sr-txt-2);">检测到可用增量补丁 <code>${esc(info.patchName)}</code> ${esc(sizeHint)}</div>`);
+        }
+        if (info.releaseNotes) {
+          parts.push(`<div class="modal-notes">${esc(info.releaseNotes)}</div>`);
+        }
+      }
+      if (st && st.status !== "idle") {
+        parts.push(buildSelfUpdateProgressHtml(st));
+      }
+      body.innerHTML = parts.join("");
+
+      const isRunning = Boolean(st && st.status === "running" && !st.done);
+      const btns = [];
+      btns.push(`<button class="btn btn-ghost btn-sm" data-su-act="check" ${isRunning ? "disabled" : ""}>重新检测</button>`);
+      if (st?.needRestart) {
+        btns.push(`<button class="btn btn-primary btn-sm" data-su-act="restart">立即安全重启</button>`);
+      } else if (hasUpdate && !info.devMode) {
+        if (info.hasPatch) {
+          btns.push(`<button class="btn btn-primary btn-sm" data-su-act="update" ${isRunning ? "disabled" : ""}>${isRunning ? "更新中…" : "一键增量更新"}</button>`);
+        } else {
+          btns.push(`<button class="btn btn-primary btn-sm" data-su-act="open-release" data-url="${esc(info.releaseUrl || "")}">前往下载完整包 ↗</button>`);
+        }
+      }
+      foot.innerHTML = btns.join("");
+    }
+  }
+
+  async function checkSelfUpdate(force = false) {
+    try {
+      const res = await fetch(`/api/app/check${force ? "?force=1" : ""}`);
+      const data = await res.json().catch(() => ({ ok: false, error: "响应解析失败" }));
+      state.selfUpdateCheck = data;
+      renderSelfUpdateUI();
+      if (force) {
+        if (!data.ok) {
+          toast(data.error || "检查更新失败", "err");
+        } else if (data.hasUpdate) {
+          toast(`发现 StarRailToolbox 新版本 v${data.latestVersion}`, "ok");
+        } else {
+          toast(`当前已是最新版本 v${data.currentVersion}`, "ok");
+        }
+      }
+    } catch (e) {
+      if (force) toast(e.message || "检查更新失败", "err");
+    }
+  }
+
+  async function pollSelfUpdateStatus() {
+    try {
+      const st = await api("/api/app/update/status");
+      state.selfUpdateState = st;
+      renderSelfUpdateUI();
+      if (st.status !== "running" || st.done) {
+        if (state.selfUpdateTimer) {
+          clearInterval(state.selfUpdateTimer);
+          state.selfUpdateTimer = null;
+        }
+      }
+    } catch (_) {}
+  }
+
+  async function startSelfUpdate(switchMirror = false) {
+    try {
+      const st = await api("/api/app/update", { method: "POST", body: { switchMirror } });
+      state.selfUpdateState = st;
+      renderSelfUpdateUI();
+      if (!state.selfUpdateTimer) {
+        state.selfUpdateTimer = setInterval(pollSelfUpdateStatus, 250);
+      }
+    } catch (e) {
+      toast(e.message || "启动更新失败", "err");
+    }
+  }
+
+  function openSelfUpdateModal(autoStart = false) {
+    const modal = $("#modal-self-update");
+    if (!modal) return;
+    modal.hidden = false;
+    renderSelfUpdateUI();
+    if (!state.selfUpdateCheck) {
+      checkSelfUpdate(false);
+    }
+    if (autoStart && state.selfUpdateCheck?.hasUpdate && state.selfUpdateCheck?.hasPatch && !state.selfUpdateCheck?.devMode) {
+      startSelfUpdate(false);
+    }
+  }
+
+  function closeSelfUpdateModal() {
+    const modal = $("#modal-self-update");
+    if (modal) modal.hidden = true;
   }
 
   bindEvents();
   loadAll();
+  setTimeout(() => checkSelfUpdate(false), 1800);
   setInterval(pollTasks, 1200);
   setInterval(async () => {
     if (state.view !== "settings") return;

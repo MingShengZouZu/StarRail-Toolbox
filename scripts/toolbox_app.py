@@ -66,6 +66,7 @@ from core.registry import (
     read_registry,
     read_toolbox_manifest,
 )
+from core.selfupdate import SelfUpdater, schedule_self_restart
 from core.settings import load_settings, record_module_usage, save_settings
 
 WINDOW_TITLE = "StarRailToolbox — 星穹统一工具箱"
@@ -318,6 +319,8 @@ class ToolboxState:
         self.mirrors = MirrorManager(app_dir=app_dir)
         self.tasks = TaskManager()
         self.embedded = EmbeddedManager()
+        self.self_updater = SelfUpdater(self.app_dir, self.mirrors)
+        self.on_request_restart = None
         self._ver_lock = threading.Lock()
         self._remote_versions: dict[str, dict] = {}
         self.win_ref: list = [None]
@@ -548,6 +551,16 @@ def create_http_server(port: int, state: ToolboxState, web_dir: str):
                 self._send_json(200, {"ok": True, **get_datahub_status(state.app_dir)})
                 return
 
+            if path == "/api/app/check":
+                qs = urllib.parse.parse_qs(parsed.query)
+                force = qs.get("force", ["0"])[0] in ("1", "true", "yes")
+                self._send_json(200, state.self_updater.check(force=force))
+                return
+
+            if path == "/api/app/update/status":
+                self._send_json(200, {"ok": True, **state.self_updater.get_status()})
+                return
+
             if path == "/api/coredata/check":
                 try:
                     dh = get_datahub_status(state.app_dir)
@@ -648,6 +661,45 @@ def create_http_server(port: int, state: ToolboxState, web_dir: str):
                 if path == "/api/settings":
                     updated = save_settings(body)
                     self._send_json(200, {"ok": True, **updated})
+                    return
+
+                if path == "/api/app/update":
+                    res = state.self_updater.start_update(switch_mirror=bool(body.get("switchMirror")))
+                    self._send_json(200, res)
+                    return
+
+                if path == "/api/app/update/cancel":
+                    ok = state.self_updater.cancel()
+                    self._send_json(200, {"ok": ok})
+                    return
+
+                if path == "/api/app/restart":
+                    def _do_restart():
+                        time.sleep(0.25)
+                        try:
+                            schedule_self_restart(state.app_dir)
+                        except Exception:
+                            pass
+                        if callable(state.on_request_restart):
+                            try:
+                                state.on_request_restart()
+                            except Exception:
+                                pass
+                    threading.Thread(target=_do_restart, name="sr-self-restart", daemon=True).start()
+                    self._send_json(200, {"ok": True, "restarting": True})
+                    return
+
+                if path == "/api/open-url":
+                    target_url = str(body.get("url") or "").strip()
+                    if not target_url.startswith("https://github.com/MingShengZouZu/"):
+                        self._send_json(400, {"ok": False, "error": "仅允许打开官方 GitHub 发行页"})
+                        return
+                    try:
+                        import webbrowser
+                        webbrowser.open(target_url)
+                        self._send_json(200, {"ok": True})
+                    except Exception as e:
+                        self._send_json(500, {"ok": False, "error": str(e)})
                     return
 
                 if path == "/api/open-dir":
@@ -783,7 +835,7 @@ def main(argv=None) -> int:
 
     atexit.register(_cleanup)
 
-    def _handle_signal(_signum, _frame):
+    def _request_graceful_exit():
         stop_event.set()
         w = state.win_ref[0]
         if w is not None:
@@ -792,6 +844,11 @@ def main(argv=None) -> int:
             except Exception:
                 pass
         _cleanup()
+
+    state.on_request_restart = _request_graceful_exit
+
+    def _handle_signal(_signum, _frame):
+        _request_graceful_exit()
 
     for _sig_name in ("SIGINT", "SIGTERM"):
         _sig = getattr(signal, _sig_name, None)
