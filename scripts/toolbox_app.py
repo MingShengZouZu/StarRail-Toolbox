@@ -43,6 +43,7 @@ from core.installer import install_from_github, install_from_zip, uninstall_modu
 from core.launcher import EmbeddedManager, launch_module, probe_all_running
 from core.mirrors import MirrorManager
 from core.paths import (
+    find_core_data_dir,
     get_app_dir,
     get_hub_parent_dir,
     get_local_hub_dir,
@@ -582,6 +583,29 @@ def create_http_server(port: int, state: ToolboxState, web_dir: str):
                 return
 
             parts_get = [p for p in path.split("/") if p]
+            if len(parts_get) == 3 and parts_get[0] == "api" and parts_get[1] == "core-icon":
+                fname = parts_get[2]
+                if fname.endswith(".png") and fname[:-4].isdigit():
+                    _, cdir = find_core_data_dir(state.app_dir)
+                    if cdir:
+                        ico_path = os.path.join(cdir, "assets", "icon", "item", fname)
+                        if os.path.isfile(ico_path):
+                            try:
+                                with open(ico_path, "rb") as f:
+                                    raw = f.read()
+                                self.send_response(200)
+                                self.send_header("Content-Type", "image/png")
+                                self.send_header("Cache-Control", "public, max-age=86400")
+                                self.send_header("Content-Length", str(len(raw)))
+                                self.end_headers()
+                                self.wfile.write(raw)
+                                return
+                            except OSError:
+                                pass
+                self.send_response(404)
+                self.end_headers()
+                return
+
             if len(parts_get) == 4 and parts_get[0] == "api" and parts_get[1] == "modules" and parts_get[3] == "icon":
                 ctype, raw = find_module_icon(parts_get[2], app_dir=state.app_dir)
                 self.send_response(200)

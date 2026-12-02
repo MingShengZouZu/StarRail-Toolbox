@@ -520,6 +520,48 @@
       `;
     }).join("");
 
+    // §8.6 一体式毛玻璃星穹资源状态微胶囊（优先 StarRailCore 原版图标，无素材回退 16×16 单色线性 SVG，严禁彩色 Emoji）
+    const RES_SVGS = {
+      power: '<svg class="sr-res-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M8 1.5L9.9 6.1L14.5 8L9.9 9.9L8 14.5L6.1 9.9L1.5 8L6.1 6.1Z"/></svg>',
+      reserved: '<svg class="sr-res-svg is-dim" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8L10.3 9.5"/></svg>',
+      fuel: '<svg class="sr-res-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3.5" width="8" height="10.5" rx="1.6"/><path d="M6.2 2H9.8"/><path d="M8 6.4V10.6M6.3 8.5H9.7"/></svg>',
+      jade: '<svg class="sr-res-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><polygon points="8,1.8 13.4,6.4 8,14.2 2.6,6.4"/><path d="M2.6 6.4H13.4"/></svg>',
+    };
+    const renderResIcon = (itemId, svgKey) => `
+      <img class="sr-res-img" src="/api/core-icon/${itemId}.png" alt="" hidden onload="this.hidden=false;if(this.nextElementSibling)this.nextElementSibling.hidden=true;" onerror="this.remove();" />
+      ${RES_SVGS[svgKey]}
+    `;
+    let resourceBarHtml = "";
+    if (inv.exists && inv.stamina && typeof inv.stamina === "object") {
+      const stm = inv.stamina;
+      const cur = Number(stm.power ?? stm.current ?? 0);
+      const mx = Number(stm.powerMax ?? stm.max ?? 300);
+      const resv = stm.reservedPower ?? stm.reserve;
+      const fuel = stm.fuel;
+      const jade = stm.stellarJade;
+      const totalAvail = Number(
+        stm.totalAvailablePower
+        ?? (cur + (Number(resv) || 0) + (Number(fuel) || 0) * 60)
+      );
+      const tipParts = [
+        inv.updatedAt ? `上次同步：${inv.updatedAt}` : "",
+        `折合总可用开拓力：${totalAvail}`,
+      ].filter(Boolean);
+      const items = [
+        `<span class="sr-res-item">${renderResIcon(11, "power")}<span class="sr-res-lbl">开拓力</span><span class="sr-res-val">${cur}/${mx}</span></span>`,
+      ];
+      if (resv != null) {
+        items.push(`<span class="sr-res-item">${renderResIcon(12, "reserved")}<span class="sr-res-lbl">后备</span><span class="sr-res-val">${resv}</span></span>`);
+      }
+      if (fuel != null) {
+        items.push(`<span class="sr-res-item">${renderResIcon(201, "fuel")}<span class="sr-res-lbl">燃料</span><span class="sr-res-val">${fuel}</span></span>`);
+      }
+      if (jade != null) {
+        items.push(`<span class="sr-res-item">${renderResIcon(1, "jade")}<span class="sr-res-lbl">星琼</span><span class="sr-res-val">${jade}</span></span>`);
+      }
+      resourceBarHtml = `<div class="sr-resource-bar" title="${esc(tipParts.join(" · "))}">${items.join('<span class="sr-res-div"></span>')}</div>`;
+    }
+
     panel.innerHTML = `
       <div class="info-card">
         <h3>StarRailCore 共享数据底库 ${cp.version ? `<span class="tag tag-accent">v${esc(cp.version)}</span>` : ""}</h3>
@@ -540,9 +582,10 @@
 
       <div class="info-card">
         <h3>共享用户存档（背包 / 开拓力 / 刷取计划）</h3>
+        ${resourceBarHtml}
         <div class="kv-list">
           <div class="kv"><span class="k">背包库存</span><span class="v">${inv.exists ? `已同步（${inv.itemCount || 0} 项）` : "尚未生成"}</span></div>
-          <div class="kv"><span class="k">开拓力</span><span class="v">${esc(inv.staminaText || "—")}</span></div>
+          ${resourceBarHtml ? "" : `<div class="kv"><span class="k">开拓力</span><span class="v">${esc(inv.staminaText || "—")}</span></div>`}
           <div class="kv"><span class="k">刷取计划</span><span class="v">${fp.exists ? `已就绪（${fp.rows || 0} 条路线）` : "尚未生成"}</span></div>
           <div class="kv"><span class="k">最近写入</span><span class="v">${esc(inv.updatedAt || "—")}</span></div>
           <div class="kv"><span class="k">文件路径</span><span class="v">${esc(inv.path || "—")}</span></div>
@@ -1007,6 +1050,19 @@
       } else if (act === "open-release") {
         const url = actBtn.dataset.url || state.selfUpdateCheck?.releaseUrl || "https://github.com/MingShengZouZu/StarRailToolbox/releases/latest";
         await api("/api/open-url", { method: "POST", body: { url } }).catch((err) => toast(err.message, "err"));
+      } else if (act === "sync-core") {
+        closeSelfUpdateModal();
+        try {
+          await api("/api/coredata/sync", { method: "POST", body: {} });
+          toast("已启动 StarRailCore 底库同步", "ok");
+          switchView("tasks");
+          pollTasks();
+        } catch (err) {
+          toast(err.message, "err");
+        }
+      } else if (act === "change-dataroot") {
+        closeSelfUpdateModal();
+        $("#btn-set-dataroot")?.click();
       }
     };
     $("#modal-self-update")?.addEventListener("click", handleSelfUpdateAction);
@@ -1110,7 +1166,7 @@
       }
     }
 
-    // 模态弹窗渲染
+    // §8.6.2 极简更新双卡片模态弹窗渲染（① 软件本体 + ② StarRailCore 底库）
     const modal = $("#modal-self-update");
     if (modal && !modal.hidden) {
       const verLine = $("#modal-su-ver-line");
@@ -1122,30 +1178,67 @@
           ? `当前版本 v${curVer}  →  最新版本 v${info.latestVersion}`
           : `当前版本 v${curVer}`;
       }
-      const parts = [];
+
+      const appCardLines = [];
       if (!info) {
-        parts.push(`<div class="empty-box" style="padding:24px;">正在查询 GitHub Releases 最新版本…</div>`);
+        appCardLines.push(`<div style="font-size:12.5px;color:var(--sr-dim);">正在查询 GitHub Releases 最新版本…</div>`);
       } else if (!info.ok) {
-        parts.push(`<div class="task-label is-error">${esc(info.error || "检查更新失败")}</div>`);
+        appCardLines.push(`<div class="task-label is-error">${esc(info.error || "检查更新失败")}</div>`);
       } else if (!hasUpdate) {
-        parts.push(`<div style="font-size:13px;color:var(--sr-txt-2);">当前已是最新版本 <strong>v${esc(curVer)}</strong>，无需更新。</div>`);
+        appCardLines.push(`<div style="font-size:12.5px;color:var(--sr-txt-2);">已是最新版本 <strong>v${esc(curVer)}</strong>，无需更新。</div>`);
       } else {
         if (info.devMode) {
-          parts.push(`<div class="tag tag-accent" style="align-self:flex-start;">检测到本地源码开发仓（含 .git），已禁止覆盖，请使用 git pull 更新</div>`);
+          appCardLines.push(`<div class="tag tag-accent" style="align-self:flex-start;">检测到开发仓（含 .git），请使用 git pull 更新</div>`);
         } else if (!info.hasPatch) {
-          parts.push(`<div style="font-size:12.5px;color:var(--sr-warn);">v${esc(info.latestVersion)} 包含底层运行时变更，暂无增量补丁包，请前往下载最新完整绿色包。</div>`);
+          appCardLines.push(`<div style="font-size:12.5px;color:var(--sr-warn);">v${esc(info.latestVersion)} 无增量补丁包，请前往下载最新完整绿色包。</div>`);
         } else {
-          const sizeHint = info.patchSize ? `（增量补丁 ${fmtBytes(info.patchSize)}，自动校验 SHA256 与失败回滚）` : "";
-          parts.push(`<div style="font-size:12.5px;color:var(--sr-txt-2);">检测到可用增量补丁 <code>${esc(info.patchName)}</code> ${esc(sizeHint)}</div>`);
+          const sizeHint = info.patchSize ? `（${fmtBytes(info.patchSize)}，SHA256 校验与失败自动回滚）` : "";
+          appCardLines.push(`<div style="font-size:12.5px;color:var(--sr-txt-2);">可用增量补丁 <code>${esc(info.patchName)}</code> ${esc(sizeHint)}</div>`);
         }
         if (info.releaseNotes) {
-          parts.push(`<div class="modal-notes">${esc(info.releaseNotes)}</div>`);
+          appCardLines.push(`<div class="modal-notes">${esc(info.releaseNotes)}</div>`);
         }
       }
       if (st && st.status !== "idle") {
-        parts.push(buildSelfUpdateProgressHtml(st));
+        appCardLines.push(buildSelfUpdateProgressHtml(st));
       }
-      body.innerHTML = parts.join("");
+
+      // 卡片 ②：StarRailCore 底库版本与三包就绪徽章
+      const cp = state.datahub?.corePacks || {};
+      const packs = cp.packs || [];
+      const coreVerText = cp.version ? `v${cp.version}` : "未就绪";
+      const packBadgesHtml = packs.length
+        ? packs.map((p) => `<span class="tag ${p.installed ? "tag-running" : ""}">${esc(p.id)}${p.installed ? " ✓" : " 未装"}</span>`).join("")
+        : `<span class="tag">等待检测</span>`;
+
+      body.innerHTML = `
+        <div class="su-dual-cards">
+          <div class="su-card">
+            <div class="su-card-head">
+              <div class="su-card-title">
+                <span>① 软件本体</span>
+                <span class="tag tag-accent">v${esc(curVer)}</span>
+              </div>
+              ${hasUpdate ? `<span class="tag tag-update">新版 v${esc(info.latestVersion)}</span>` : `<span class="tag tag-running">最新</span>`}
+            </div>
+            ${appCardLines.join("")}
+          </div>
+
+          <div class="su-card">
+            <div class="su-card-head">
+              <div class="su-card-title">
+                <span>② StarRailCore 底库</span>
+                <span class="tag">${esc(coreVerText)}</span>
+              </div>
+              <div class="su-card-actions">
+                <button class="btn btn-ghost btn-sm" data-su-act="change-dataroot">切换目录</button>
+                <button class="btn btn-ghost btn-sm" data-su-act="sync-core">同步底库</button>
+              </div>
+            </div>
+            <div class="su-pack-badges">${packBadgesHtml}</div>
+          </div>
+        </div>
+      `;
 
       const isRunning = Boolean(st && st.status === "running" && !st.done);
       const btns = [];

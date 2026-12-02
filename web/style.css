@@ -1675,3 +1675,112 @@ html, body {
     transition-duration: 0.01ms !important;
   }
 }
+
+
+/* ---------- §8.6 一体式毛玻璃星穹资源状态微胶囊（高 32px，tabular-nums） ---------- */
+.sr-resource-bar {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: var(--sr-radius-pill);
+  background: rgba(15, 20, 33, 0.72);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--sr-line);
+  box-shadow: inset 0 1px 0 rgba(228, 195, 120, 0.08);
+  font-size: 12px;
+  color: var(--sr-txt-2);
+  font-variant-numeric: tabular-nums;
+  align-self: flex-start;
+}
+
+.sr-res-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.sr-res-img {
+  width: 17px;
+  height: 17px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.sr-res-svg {
+  width: 16px;
+  height: 16px;
+  color: var(--sr-gold);
+  flex-shrink: 0;
+}
+
+.sr-res-svg.is-dim {
+  color: var(--sr-dim);
+}
+
+.sr-res-lbl {
+  color: var(--sr-dim);
+  font-size: 11.5px;
+}
+
+.sr-res-val {
+  color: var(--sr-txt);
+  font-weight: 600;
+}
+
+.sr-res-div {
+  width: 1px;
+  height: 12px;
+  background: var(--sr-line);
+}
+
+/* ---------- §8.6 极简更新双卡片 ---------- */
+.su-dual-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.su-card {
+  background: rgba(8, 11, 20, 0.62);
+  border: 1px solid var(--sr-line);
+  border-radius: var(--sr-radius);
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.su-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.su-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sr-txt);
+  font-variant-numeric: tabular-nums;
+}
+
+.su-pack-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.su-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
