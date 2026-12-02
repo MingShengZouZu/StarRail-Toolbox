@@ -895,14 +895,26 @@ html, body {
 .tag-accent {
   background: var(--accent-soft);
   border-color: var(--border-strong);
-  color: #d8d1ff;
+  color: var(--sr-gold-hi);
+}
+
+.tag-mirror {
+  background: var(--sr-tech-soft);
+  border-color: rgba(110, 168, 254, 0.36);
+  color: var(--sr-tech);
+}
+
+.tag-error {
+  background: var(--sr-danger-soft);
+  border-color: rgba(239, 111, 124, 0.4);
+  color: #ffd5d9;
 }
 
 .tag-planned {
   color: var(--muted-2);
 }
 
-/* ---------- 下载任务 ---------- */
+/* ---------- 下载任务（对齐 CONTRACT.md §5.4 可视化进度规范） ---------- */
 .task-list {
   display: flex;
   flex-direction: column;
@@ -919,6 +931,10 @@ html, body {
   gap: 8px;
 }
 
+.task-card.is-error {
+  border-color: rgba(239, 111, 124, 0.36);
+}
+
 .task-top {
   display: flex;
   justify-content: space-between;
@@ -926,25 +942,86 @@ html, body {
   gap: 10px;
 }
 
+.task-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.task-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .progress-track {
-  height: 6px;
-  border-radius: 999px;
+  position: relative;
+  height: 7px;
+  border-radius: var(--sr-radius-pill);
   background: rgba(255, 255, 255, 0.08);
   overflow: hidden;
 }
 
 .progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, var(--accent), var(--gold));
-  border-radius: 999px;
-  transition: width 0.2s ease;
+  background: linear-gradient(90deg, var(--sr-tech), var(--sr-gold));
+  border-radius: var(--sr-radius-pill);
+  transition: width 0.2s var(--sr-ease-out);
+  will-change: transform, width;
+}
+
+.progress-fill.is-indeterminate {
+  width: 38% !important;
+  animation: sr-indeterminate 1.35s var(--sr-ease-std) infinite;
+}
+
+.progress-fill.is-error {
+  background: linear-gradient(90deg, rgba(239, 111, 124, 0.7), var(--sr-danger));
+}
+
+@keyframes sr-indeterminate {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(300%); }
 }
 
 .task-meta {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 12px;
   font-size: 12px;
   color: var(--muted);
+}
+
+.task-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-label.is-error {
+  color: #ffb8c0;
+  white-space: normal;
+}
+
+.task-stats {
+  flex-shrink: 0;
+  color: var(--sr-txt-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-fill.is-indeterminate {
+    animation: none;
+    width: 100% !important;
+    opacity: 0.65;
+  }
 }
 
 .empty-box {

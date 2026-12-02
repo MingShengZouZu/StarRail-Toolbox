@@ -299,7 +299,15 @@ def sync_core_packs(
 ) -> dict:
     """执行 CONTRACT.md §3.3 完整 6 步增量同步与校验落盘。"""
     if progress_cb:
-        progress_cb({"phase": "manifest", "percent": 2, "message": "正在拉取 StarRailCore 远端清单..."})
+        progress_cb({
+            "stage": "connecting",
+            "stageLabel": "正在拉取 StarRailCore 远端清单…",
+            "percent": 2.0,
+            "downloadedBytes": 0,
+            "totalBytes": 0,
+            "speedBps": 0,
+            "mirror": "",
+        })
 
     remote = fetch_remote_manifest(app_dir=app_dir, mirror_mgr=mirror_mgr)
     remote_mf = remote["manifest"]
@@ -308,7 +316,15 @@ def sync_core_packs(
     needed = plan_pack_sync(data_dir, remote_mf, target_packs)
     if not needed:
         if progress_cb:
-            progress_cb({"phase": "done", "percent": 100, "message": "共享底库已是最新，无需下载"})
+            progress_cb({
+                "stage": "done",
+                "stageLabel": "共享底库已是最新，无需下载",
+                "percent": 100.0,
+                "downloadedBytes": 0,
+                "totalBytes": 0,
+                "speedBps": 0,
+                "mirror": "",
+            })
         return {
             "ok": True,
             "upToDate": True,
@@ -328,30 +344,42 @@ def sync_core_packs(
                 raise InterruptedError("用户已取消同步")
             pid = pack["id"]
             asset_name = pack["asset"]
+            pack_seq = f"({idx + 1}/{total_packs})"
             raw_url = assets_map.get(asset_name)
             if not raw_url:
                 raise RuntimeError(f"StarRailCore Release 缺少分包资产：{asset_name}")
 
             dest_zip = os.path.join(tmpdir, asset_name)
-            base_pct = int(5 + (idx / total_packs) * 85)
-            span_pct = int(85 / total_packs)
+            base_pct = 5.0 + (idx / total_packs) * 85.0
+            span_pct = 85.0 / total_packs
 
             def _sub_cb(**ev):
                 if not progress_cb:
                     return
-                sub_p = float(ev.get("percent") or 0)
-                pct = min(95, base_pct + int(sub_p * span_pct / 100.0))
+                dl_done = int(ev.get("downloadedBytes", ev.get("dlDone", 0)) or 0)
+                dl_total = int(ev.get("totalBytes", ev.get("dlTotal", pack["size"])) or pack["size"] or 0)
+                sub_p = float(ev.get("percent") or 0.0)
+                if sub_p <= 0 and dl_total > 0:
+                    sub_p = min(100.0, (dl_done / dl_total) * 100.0)
+                pct = round(min(95.0, base_pct + (sub_p * span_pct / 100.0)), 1)
+                st = str(ev.get("stage") or "downloading")
+                if st == "connecting":
+                    lbl = f"正在连接镜像拉取 {asset_name} {pack_seq}"
+                elif st == "verifying":
+                    lbl = f"正在校验 {asset_name} {pack_seq}"
+                else:
+                    lbl = f"正在下载 {asset_name} {pack_seq}"
                 progress_cb({
-                    "phase": ev.get("phase") or "downloading",
+                    "stage": st,
+                    "stageLabel": lbl,
                     "percent": pct,
-                    "downloaded": int(ev.get("downloaded") or 0),
-                    "total": int(ev.get("total") or pack["size"] or 0),
-                    "speedBps": float(ev.get("speedBps") or 0),
-                    "mirrorName": ev.get("mirrorName") or "",
-                    "message": f"正在同步 {pid} ({asset_name})...",
+                    "downloadedBytes": dl_done,
+                    "totalBytes": dl_total,
+                    "speedBps": int(ev.get("speedBps") or 0),
+                    "mirror": str(ev.get("mirror") or ev.get("mirrorName") or ""),
                 })
 
-            download_with_resume(
+            dl_res = download_with_resume(
                 candidates=_build_candidates(raw_url, core_cfg, mirror_mgr=mirror_mgr),
                 dest_path=dest_zip,
                 expected_size=pack["size"],
@@ -361,6 +389,16 @@ def sync_core_packs(
             )
 
             # 强制校验 size 与 sha256（§3.3 第 4 步）
+            if progress_cb:
+                progress_cb({
+                    "stage": "verifying",
+                    "stageLabel": f"正在校验 {asset_name} {pack_seq}",
+                    "percent": round(min(95.0, base_pct + span_pct), 1),
+                    "downloadedBytes": pack["size"] or os.path.getsize(dest_zip),
+                    "totalBytes": pack["size"] or os.path.getsize(dest_zip),
+                    "speedBps": 0,
+                    "mirror": str(dl_res.get("mirror") or ""),
+                })
             actual_size = os.path.getsize(dest_zip)
             if pack["size"] > 0 and actual_size != pack["size"]:
                 raise ValueError(
@@ -372,13 +410,26 @@ def sync_core_packs(
                     raise ValueError(f"分包 {pid} SHA256 校验失败")
 
             if progress_cb:
-                progress_cb({"phase": "extracting", "percent": min(96, base_pct + span_pct), "message": f"正在解压 {pid}..."})
+                progress_cb({
+                    "stage": "extracting",
+                    "stageLabel": f"正在解压 {asset_name} {pack_seq}",
+                    "percent": round(min(96.0, base_pct + span_pct), 1),
+                    "downloadedBytes": actual_size,
+                    "totalBytes": pack["size"] or actual_size,
+                    "speedBps": 0,
+                    "mirror": str(dl_res.get("mirror") or ""),
+                })
             _safe_extract_zip(dest_zip, data_dir)
             synced_ids.append(pid)
 
     merged = merge_local_manifest(data_dir, remote_mf, synced_ids)
     if progress_cb:
-        progress_cb({"phase": "done", "percent": 100, "message": f"底库同步完成（v{merged.get('version')}）"})
+        progress_cb({
+            "stage": "done",
+            "stageLabel": f"底库同步完成（v{merged.get('version')}）",
+            "percent": 100.0,
+            "speedBps": 0,
+        })
 
     return {
         "ok": True,

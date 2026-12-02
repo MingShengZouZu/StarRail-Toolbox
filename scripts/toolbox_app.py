@@ -8,12 +8,14 @@
   - 生态统一管理：平级模块自动探测、.git 开发态保护、多源测速下载、Range 断点续传、SHA256 校验与共享底库诊断。
 """
 import argparse
+import atexit
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import ctypes
 import glob
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -353,7 +355,7 @@ class ToolboxState:
             self._remote_versions.update(results)
             return dict(self._remote_versions)
 
-    def start_install_task(self, mod_id: str) -> dict:
+    def start_install_task(self, mod_id: str, switch_mirror: bool = False) -> dict:
         if not is_valid_id(mod_id):
             raise ValueError(f"非法模块 ID：{mod_id}")
         reg_item = next((m for m in read_registry(self.app_dir) if m["id"] == mod_id), None)
@@ -362,6 +364,10 @@ class ToolboxState:
 
         def _worker():
             try:
+                if switch_mirror:
+                    self.tasks.update(tid, stage="connecting", stageLabel="正在切换镜像并重新测速…")
+                    self.mirrors.set_preferred("")
+                    self.mirrors.probe_all(force=True)
                 res = install_from_github(
                     mod_id,
                     mirror_mgr=self.mirrors,
@@ -378,8 +384,8 @@ class ToolboxState:
         threading.Thread(target=_worker, name=f"sr-dl-{mod_id}", daemon=True).start()
         return {"ok": True, "taskId": tid, "moduleId": mod_id}
 
-    def start_coredata_sync_task(self, packs: list[str] | None = None) -> dict:
-        """异步同步 StarRailCore 三层底库分包（对齐 CONTRACT.md v2.3 §3.3）。"""
+    def start_coredata_sync_task(self, packs: list[str] | None = None, switch_mirror: bool = False) -> dict:
+        """异步同步 StarRailCore 三层底库分包（对齐 CONTRACT.md §3.3 & §5.4）。"""
         dh = get_datahub_status(self.app_dir)
         data_dir = dh.get("effectiveDataDir") or os.path.join(dh["dataRoot"], "data")
         if packs:
@@ -391,19 +397,25 @@ class ToolboxState:
             target_packs = ["core-meta"]
 
         tid, cancel_ev = self.tasks.create_task("core", "StarRailCore 共享底库", action="sync")
+        self.tasks.update(tid, targetPacks=target_packs)
 
         def _worker():
             try:
+                if switch_mirror:
+                    self.tasks.update(tid, stage="connecting", stageLabel="正在切换镜像并重新测速…")
+                    self.mirrors.set_preferred("")
+                    self.mirrors.probe_all(force=True)
+
                 def _cb(ev: dict):
                     self.tasks.update(
                         tid,
-                        phase=ev.get("phase") or "downloading",
-                        percent=ev.get("percent") or 0,
-                        downloaded=ev.get("downloaded") or 0,
-                        total=ev.get("total") or 0,
+                        stage=ev.get("stage") or ev.get("phase") or "downloading",
+                        stageLabel=ev.get("stageLabel") or ev.get("message") or "",
+                        percent=ev.get("percent"),
+                        downloadedBytes=ev.get("downloadedBytes", ev.get("downloaded", 0)),
+                        totalBytes=ev.get("totalBytes", ev.get("total", 0)),
                         speedBps=ev.get("speedBps") or 0,
-                        mirrorName=ev.get("mirrorName") or "",
-                        message=ev.get("message") or "",
+                        mirror=ev.get("mirror") or ev.get("mirrorName") or "",
                     )
 
                 res = sync_core_packs(
@@ -628,7 +640,8 @@ def create_http_server(port: int, state: ToolboxState, web_dir: str):
 
                 if path == "/api/coredata/sync":
                     packs = body.get("packs") if isinstance(body.get("packs"), list) else None
-                    res = state.start_coredata_sync_task(packs=packs)
+                    switch_mirror = bool(body.get("switchMirror"))
+                    res = state.start_coredata_sync_task(packs=packs, switch_mirror=switch_mirror)
                     self._send_json(200, res)
                     return
 
@@ -648,7 +661,7 @@ def create_http_server(port: int, state: ToolboxState, web_dir: str):
                 if len(parts) == 4 and parts[0] == "api" and parts[1] == "modules":
                     mod_id, action = parts[2], parts[3]
                     if action == "install":
-                        res = state.start_install_task(mod_id)
+                        res = state.start_install_task(mod_id, switch_mirror=bool(body.get("switchMirror")))
                         self._send_json(200, res)
                         return
                     if action == "import":
@@ -711,11 +724,91 @@ def main(argv=None) -> int:
     _safe_stdout()
     parser = argparse.ArgumentParser(description="StarRailToolbox 崩铁统一工具箱")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="本地 HTTP 端口（默认 8730）")
+    parser.add_argument("--no-gui", action="store_true", help="无窗口模式：仅启动本地 HTTP 服务，供后台或集成调用")
     parser.add_argument("--debug", action="store_true", help="开启 WebView DevTools 调试")
     parser.add_argument("--smoke-test", action="store_true", help="冒烟测试模式：验证窗口与 API 后自动退出")
     args = parser.parse_args(argv)
 
-    if not args.smoke_test and _try_focus_running_instance(args.port):
+    if not args.smoke_test and not args.no_gui and _try_focus_running_instance(args.port):
+        return 0
+
+    state = ToolboxState()
+    web_dir = os.path.join(get_resource_dir(), "web")
+    if not os.path.isdir(web_dir):
+        web_dir = os.path.join(get_app_dir(), "web")
+
+    httpd, actual_port = create_http_server(args.port, state, web_dir)
+    if httpd is None:
+        if not args.no_gui:
+            _notify_error("端口被占用", f"端口 {args.port}-{args.port + 9} 均已被占用。")
+        return 1
+
+    threading.Thread(target=httpd.serve_forever, name="sr-toolbox-http", daemon=True).start()
+    register_service("toolbox", f"http://127.0.0.1:{actual_port}", version=str(state.manifest.get("version") or "0.2.0"))
+    # 延迟 1.2s 后再在后台做镜像测速，避免首帧启动阶段与 WebView2 竞争 GIL/CPU
+    probe_timer = None
+    if not args.smoke_test:
+        probe_timer = threading.Timer(1.2, state.mirrors.probe_all, kwargs={"force": False})
+        probe_timer.daemon = True
+        probe_timer.start()
+
+    # §5.3 双向生命周期回收：统一幂等清理闭包 + atexit + 信号 + 窗口关闭事件多重兜底
+    cleanup_lock = threading.Lock()
+    cleaned_flag = [False]
+    stop_event = threading.Event()
+
+    def _cleanup():
+        with cleanup_lock:
+            if cleaned_flag[0]:
+                return
+            cleaned_flag[0] = True
+        if probe_timer is not None:
+            try:
+                probe_timer.cancel()
+            except Exception:
+                pass
+        try:
+            state.embedded.shutdown_all()
+        except Exception:
+            pass
+        try:
+            unregister_service("toolbox")
+        except Exception:
+            pass
+        try:
+            httpd.shutdown()
+            httpd.server_close()
+        except Exception:
+            pass
+
+    atexit.register(_cleanup)
+
+    def _handle_signal(_signum, _frame):
+        stop_event.set()
+        w = state.win_ref[0]
+        if w is not None:
+            try:
+                w.destroy()
+            except Exception:
+                pass
+        _cleanup()
+
+    for _sig_name in ("SIGINT", "SIGTERM"):
+        _sig = getattr(signal, _sig_name, None)
+        if _sig is not None:
+            try:
+                signal.signal(_sig, _handle_signal)
+            except Exception:
+                pass
+
+    if args.no_gui:
+        try:
+            while not stop_event.wait(0.5):
+                pass
+        except KeyboardInterrupt:
+            pass
+        finally:
+            _cleanup()
         return 0
 
     _ensure_ascii_pythonnet_runtime()
@@ -723,6 +816,7 @@ def main(argv=None) -> int:
     try:
         import webview
     except ImportError:
+        _cleanup()
         if not getattr(sys, "frozen", False) and os.environ.get("SR_TOOLBOX_REEXEC") != "1":
             alt = _find_python_with_webview()
             if alt:
@@ -739,25 +833,6 @@ def main(argv=None) -> int:
                 return 0
         _notify_error("未安装 pywebview", "未检测到 pywebview，请先运行：pip install pywebview")
         return 1
-
-    state = ToolboxState()
-    web_dir = os.path.join(get_resource_dir(), "web")
-    if not os.path.isdir(web_dir):
-        web_dir = os.path.join(get_app_dir(), "web")
-
-    httpd, actual_port = create_http_server(args.port, state, web_dir)
-    if httpd is None:
-        _notify_error("端口被占用", f"端口 {args.port}-{args.port + 9} 均已被占用。")
-        return 1
-
-    threading.Thread(target=httpd.serve_forever, name="sr-toolbox-http", daemon=True).start()
-    register_service("toolbox", f"http://127.0.0.1:{actual_port}", version=str(state.manifest.get("version") or "0.1.0"))
-    # 延迟 1.2s 后再在后台做镜像测速，避免首帧启动阶段与 WebView2 竞争 GIL/CPU
-    probe_timer = None
-    if not args.smoke_test:
-        probe_timer = threading.Timer(1.2, state.mirrors.probe_all, kwargs={"force": False})
-        probe_timer.daemon = True
-        probe_timer.start()
 
     class ToolboxWindowAPI:
         def __init__(self):
@@ -835,6 +910,18 @@ def main(argv=None) -> int:
     )
     state.win_ref[0] = win
 
+    def _on_window_closing():
+        try:
+            state.embedded.shutdown_all()
+        except Exception:
+            pass
+
+    try:
+        win.events.closing += _on_window_closing
+        win.events.closed += _cleanup
+    except Exception:
+        pass
+
     smoke_ok = [True]
 
     def _smoke(w):
@@ -870,15 +957,7 @@ def main(argv=None) -> int:
         else:
             webview.start(**start_kw)
     finally:
-        if probe_timer is not None:
-            probe_timer.cancel()
-        state.embedded.shutdown_all()
-        unregister_service("toolbox")
-        try:
-            httpd.shutdown()
-            httpd.server_close()
-        except Exception:
-            pass
+        _cleanup()
     return 0 if smoke_ok[0] else 1
 
 

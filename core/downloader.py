@@ -172,10 +172,14 @@ def download_with_resume(
             headers["Range"] = f"bytes={existing}-"
 
         emit(
-            stage="download",
+            stage="connecting",
+            stageLabel=f"正在连接镜像 {mirror_name}…",
             mirror=mirror_name,
             mirrorIndex=idx + 1,
             mirrorTotal=len(candidates),
+            percent=round((existing / expected_size) * 100.0, 1) if expected_size > 0 else 0.0,
+            downloadedBytes=existing,
+            totalBytes=expected_size,
             dlDone=existing,
             dlTotal=expected_size,
             speedBps=0,
@@ -200,6 +204,17 @@ def download_with_resume(
                 if total and total > max_bytes:
                     raise ValueError(f"下载体积 {total} 字节超出上限 {max_bytes}")
 
+                emit(
+                    stage="downloading",
+                    mirror=mirror_name,
+                    percent=round((done / total) * 100.0, 1) if total > 0 else 0.0,
+                    downloadedBytes=done,
+                    totalBytes=total,
+                    dlDone=done,
+                    dlTotal=total,
+                    speedBps=0,
+                )
+
                 t_window = time.perf_counter()
                 bytes_window = 0
                 speed_bps = 0.0
@@ -223,18 +238,37 @@ def download_with_resume(
                             speed_bps = bytes_window / dt
                             t_window = now
                             bytes_window = 0
+                            pct = round(min(100.0, (done / total) * 100.0), 1) if total > 0 else 0.0
                             emit(
-                                stage="download",
+                                stage="downloading",
                                 mirror=mirror_name,
+                                percent=pct,
+                                downloadedBytes=done,
+                                totalBytes=total,
                                 dlDone=done,
                                 dlTotal=total,
                                 speedBps=int(speed_bps),
                             )
 
-                emit(stage="download", mirror=mirror_name, dlDone=done, dlTotal=total or done, speedBps=int(speed_bps))
+                final_total = total or done
+                emit(
+                    stage="downloading",
+                    mirror=mirror_name,
+                    percent=100.0 if final_total > 0 else 0.0,
+                    downloadedBytes=done,
+                    totalBytes=final_total,
+                    dlDone=done,
+                    dlTotal=final_total,
+                    speedBps=int(speed_bps),
+                )
 
             if expected_sha256:
-                emit(stage="verify", mirror=mirror_name, stageLabel="正在进行 SHA256 完整性校验…")
+                emit(
+                    stage="verifying",
+                    mirror=mirror_name,
+                    stageLabel="正在进行 SHA256 完整性校验…",
+                    speedBps=0,
+                )
                 actual = compute_sha256(part_path)
                 if actual != expected_sha256.strip().lower():
                     # 校验失败删除损坏的 .part 再切下一个源重试
@@ -260,8 +294,23 @@ def download_with_resume(
     raise RuntimeError(f"所有镜像源均下载失败：{last_err}")
 
 
+_STAGE_ALIASES = {
+    "init": "connecting",
+    "queued": "connecting",
+    "check": "connecting",
+    "probe": "connecting",
+    "probing": "connecting",
+    "manifest": "connecting",
+    "fetching-release": "connecting",
+    "download": "downloading",
+    "verify": "verifying",
+    "extract": "extracting",
+    "failed": "error",
+}
+
+
 class TaskManager:
-    """管理后台下载/安装任务，供前端轮询进度与取消任务。"""
+    """管理后台下载/安装任务，遵循 CONTRACT.md §5.4 统一进度 JSON 契约供前端轮询与取消。"""
 
     def __init__(self):
         self._lock = threading.Lock()
@@ -278,13 +327,15 @@ class TaskManager:
             "moduleName": mod_name,
             "action": action,
             "status": "running",
-            "stage": "init",
-            "stageLabel": "准备中…",
-            "mirror": "",
-            "dlDone": 0,
-            "dlTotal": 0,
+            "stage": "connecting",
+            "stageLabel": "正在连接镜像…",
+            "percent": 0.0,
+            "downloadedBytes": 0,
+            "totalBytes": 0,
             "speedBps": 0,
-            "error": "",
+            "mirror": "",
+            "done": False,
+            "error": None,
             "result": None,
             "createdAt": now,
             "updatedAt": now,
@@ -299,11 +350,56 @@ class TaskManager:
             t = self._tasks.get(task_id)
             if not t:
                 return
-            t.update(fields)
+            # 归一化历史字段名到 §5.4 标准契约
+            if "phase" in fields and "stage" not in fields:
+                fields["stage"] = fields.pop("phase")
+            else:
+                fields.pop("phase", None)
+            if "dlDone" in fields and "downloadedBytes" not in fields:
+                fields["downloadedBytes"] = fields.pop("dlDone")
+            else:
+                fields.pop("dlDone", None)
+            if "dlTotal" in fields and "totalBytes" not in fields:
+                fields["totalBytes"] = fields.pop("dlTotal")
+            else:
+                fields.pop("dlTotal", None)
+            if "mirrorName" in fields and "mirror" not in fields:
+                fields["mirror"] = fields.pop("mirrorName")
+            else:
+                fields.pop("mirrorName", None)
+            if "message" in fields and not fields.get("stageLabel"):
+                fields["stageLabel"] = fields.pop("message")
+            else:
+                fields.pop("message", None)
+
+            if "stage" in fields and isinstance(fields["stage"], str):
+                raw_st = fields["stage"].strip().lower()
+                fields["stage"] = _STAGE_ALIASES.get(raw_st, raw_st or "connecting")
+
+            explicit_pct = fields.pop("percent", None)
+            for k, v in fields.items():
+                if v is not None or k == "error":
+                    t[k] = v
+
+            if explicit_pct is not None:
+                t["percent"] = round(max(0.0, min(100.0, float(explicit_pct))), 1)
+            elif t.get("totalBytes", 0) > 0:
+                t["percent"] = round(min(100.0, (float(t.get("downloadedBytes", 0)) / float(t["totalBytes"])) * 100.0), 1)
+
             t["updatedAt"] = time.time()
 
     def finish(self, task_id: str, result: dict):
-        self.update(task_id, status="done", stage="done", stageLabel="完成", result=result, speedBps=0)
+        self.update(
+            task_id,
+            status="done",
+            stage="done",
+            stageLabel="完成",
+            percent=100.0,
+            done=True,
+            error=None,
+            result=result,
+            speedBps=0,
+        )
 
     def fail(self, task_id: str, error: str, cancelled: bool = False):
         self.update(
@@ -311,7 +407,8 @@ class TaskManager:
             status="cancelled" if cancelled else "error",
             stage="cancelled" if cancelled else "error",
             stageLabel="已取消（已保留断点）" if cancelled else "失败",
-            error=error,
+            done=True,
+            error=str(error or "未知错误"),
             speedBps=0,
         )
 

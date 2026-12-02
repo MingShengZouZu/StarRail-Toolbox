@@ -305,7 +305,7 @@ def install_from_github(
     if not repo or "/" not in repo:
         raise ValueError(f"模块 {mod_id} 未配置 GitHub 仓库")
 
-    emit(stage="check", stageLabel=f"查询 {repo} 最新发布版本…")
+    emit(stage="connecting", stageLabel=f"查询 {repo} 最新发布版本…", percent=0.0)
     rel = fetch_latest_release(repo)
     if not rel:
         raise RuntimeError(f"仓库 {repo} 暂无可用的正式 Release 或无法访问 GitHub API")
@@ -321,7 +321,7 @@ def install_from_github(
     if not asset["url"]:
         raise RuntimeError("Release 中未找到可用的 .zip 模块包")
 
-    emit(stage="probe", stageLabel="优选国内加速镜像…")
+    emit(stage="connecting", stageLabel="优选国内加速镜像…", percent=0.0)
     mirror_mgr.probe_all(force=False)
 
     dl_cands = mirror_mgr.ordered_candidates(
@@ -343,20 +343,21 @@ def install_from_github(
         max_bytes=max_mb * 1024 * 1024,
         cancel_event=cancel_event,
         progress_cb=lambda **kw: emit(
-            stage=kw.get("stage", "download"),
-            stageLabel=kw.get("stageLabel") or f"正在下载 {asset['name']}（{kw.get('mirror', '')}）…",
+            stage=kw.get("stage", "downloading"),
+            stageLabel=kw.get("stageLabel") or f"正在下载 {asset['name']}",
             mirror=kw.get("mirror", ""),
-            dlDone=kw.get("dlDone", 0),
-            dlTotal=kw.get("dlTotal", 0),
+            percent=kw.get("percent"),
+            downloadedBytes=kw.get("downloadedBytes", kw.get("dlDone", 0)),
+            totalBytes=kw.get("totalBytes", kw.get("dlTotal", 0)),
             speedBps=kw.get("speedBps", 0),
         ),
     )
 
     if asset.get("isPatch") and already_installed:
-        emit(stage="extract", stageLabel="正在应用轻量增量补丁…", speedBps=0)
+        emit(stage="extracting", stageLabel="正在应用轻量增量补丁…", speedBps=0)
         res = apply_patch_zip(mod_id, dl_res["path"], app_dir=root, max_mb=max_mb)
     else:
-        emit(stage="extract", stageLabel="正在原子解压并校验模块…", speedBps=0)
+        emit(stage="extracting", stageLabel="正在原子解压并校验模块…", speedBps=0)
         res = install_from_zip(mod_id, dl_res["path"], app_dir=root, max_mb=max_mb)
     res["asset"] = asset["name"]
     res["tag"] = asset["tag"]

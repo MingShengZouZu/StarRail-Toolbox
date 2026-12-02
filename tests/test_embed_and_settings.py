@@ -112,3 +112,37 @@ def test_embedded_manager_attaches_live_module(tmp_path, monkeypatch):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_embedded_manager_shutdown_reaps_managed_process_and_cleans_services(tmp_path, monkeypatch):
+    """验证 §5.3：关闭页签与 shutdown_all() 可靠回收 --no-gui 托管子进程并清理残留 services.json。"""
+    import subprocess
+    import sys
+    from core.services import read_services, register_service
+
+    monkeypatch.setenv("STARRAIL_HUB_HOME", str(tmp_path / "hub"))
+
+    # 拉起一个长驻子进程模拟托管的 --no-gui 模块服务
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        register_service("demo", "http://127.0.0.1:8799", version="1.0.0", pid=proc.pid)
+        assert "demo" in read_services()
+
+        mgr = EmbeddedManager()
+        mgr._managed["demo"] = {"proc": proc, "port": 8799, "url": "http://127.0.0.1:8799/?embedded=1"}
+
+        mgr.shutdown_all()
+        assert proc.poll() is not None, "托管子进程应当已被可靠终止"
+        assert "demo" not in mgr.list_embedded()
+        assert "demo" not in read_services(), "残留的 services.json 条目应当被宿主兜底清理"
+
+        # 幂等性校验：重复调用 shutdown_all 不抛错
+        mgr.shutdown_all()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=2)

@@ -16,7 +16,48 @@ import urllib.request
 
 from core.paths import find_core_data_dir, get_app_dir
 from core.registry import is_valid_id, locate_installed, read_registry
-from core.services import get_listening_tcp_ports, is_pid_alive, local_urlopen, read_services
+from core.services import (
+    get_listening_tcp_ports,
+    is_pid_alive,
+    local_urlopen,
+    read_services,
+    unregister_service,
+)
+
+
+def _terminate_process_tree(proc: subprocess.Popen, timeout: float = 1.8) -> bool:
+    """优雅终止托管子进程；超时后在 Windows 上使用 taskkill /T /F 清理整棵进程树，防止孤儿进程残留。"""
+    if proc is None:
+        return False
+    if proc.poll() is not None:
+        return True
+    try:
+        proc.terminate()
+        try:
+            proc.wait(timeout=timeout)
+            return True
+        except subprocess.TimeoutExpired:
+            pass
+        if os.name == "nt":
+            try:
+                subprocess.run(
+                    ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=3.0,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except Exception:
+                pass
+        if proc.poll() is None:
+            proc.kill()
+            try:
+                proc.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                pass
+        return True
+    except Exception:
+        return False
 
 
 def _find_pythonw() -> str:
@@ -334,10 +375,7 @@ class EmbeddedManager:
             time.sleep(0.08)
 
         if not ready_port:
-            try:
-                proc.terminate()
-            except Exception:
-                pass
+            _terminate_process_tree(proc, timeout=1.2)
             raise TimeoutError(f"等待模块 {mod_id} 本地服务就绪超时")
 
         url = f"http://127.0.0.1:{ready_port}/?embedded=1"
@@ -346,21 +384,22 @@ class EmbeddedManager:
         return {"ok": True, "id": mod_id, "mode": "embedded", "port": ready_port, "url": url, "attached": False}
 
     def close_embedded(self, mod_id: str) -> dict:
-        """关闭内嵌页签；若后台服务由工具箱拉起则一并优雅回收。"""
+        """关闭内嵌页签；若后台服务由工具箱拉起则一并优雅回收进程树并清理残留 services.json。"""
         with self._lock:
             info = self._managed.pop(mod_id, None)
         stopped = False
         if info and info.get("proc") is not None:
             proc = info["proc"]
+            pid = getattr(proc, "pid", 0) or 0
+            stopped = _terminate_process_tree(proc, timeout=1.8)
+            # 若托管子进程被强杀未能自行注销 services.json，由宿主兜底清理
             try:
-                if proc.poll() is None:
-                    proc.terminate()
-                    try:
-                        proc.wait(timeout=1.5)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
-                        proc.wait(timeout=1.0)
-                stopped = True
+                svcs = read_services()
+                rec = svcs.get(mod_id)
+                if isinstance(rec, dict):
+                    rec_pid = int(rec.get("pid") or 0)
+                    if (pid and rec_pid == pid) or (rec_pid and not is_pid_alive(rec_pid)):
+                        unregister_service(mod_id, pid=rec_pid)
             except Exception:
                 pass
         return {"ok": True, "id": mod_id, "stoppedProcess": stopped}
@@ -374,7 +413,7 @@ class EmbeddedManager:
         return launch_module(mod_id, app_dir=app_dir)
 
     def shutdown_all(self):
-        """工具箱退出时回收所有由工具箱拉起的无窗口子进程。"""
+        """工具箱退出时可靠回收所有由工具箱拉起的无窗口子进程（幂等）。"""
         with self._lock:
             ids = list(self._managed.keys())
         for mid in ids:

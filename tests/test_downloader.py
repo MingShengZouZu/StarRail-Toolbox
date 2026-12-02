@@ -89,3 +89,58 @@ def test_resume_failover_and_sha256(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_task_manager_progress_contract_v54():
+    """验证 §5.4 统一进度状态机与 JSON 契约字段（含历史别名归一化）。"""
+    from core.downloader import TaskManager
+
+    tm = TaskManager()
+    tid, _ = tm.create_task("core", "StarRailCore 共享底库", action="sync")
+    t0 = tm.list_tasks()[0]
+    assert t0["stage"] == "connecting"
+    assert t0["done"] is False
+    assert t0["error"] is None
+    assert t0["percent"] == 0.0
+
+    # 验证标准下载阶段与百分比自动计算
+    tm.update(
+        tid,
+        stage="download",
+        stageLabel="正在下载 icons-common.zip (2/2)",
+        dlDone=4089446,
+        dlTotal=6343884,
+        speedBps=4404019,
+        mirrorName="ghproxy.net",
+    )
+    t1 = tm.list_tasks()[0]
+    assert t1["stage"] == "downloading"
+    assert t1["stageLabel"] == "正在下载 icons-common.zip (2/2)"
+    assert t1["downloadedBytes"] == 4089446
+    assert t1["totalBytes"] == 6343884
+    assert t1["speedBps"] == 4404019
+    assert t1["mirror"] == "ghproxy.net"
+    assert abs(t1["percent"] - 64.5) < 0.2
+    assert t1["done"] is False
+
+    # 验证校验与解压阶段映射
+    tm.update(tid, stage="verify", stageLabel="正在校验 icons-common.zip (2/2)", speedBps=0)
+    assert tm.list_tasks()[0]["stage"] == "verifying"
+    tm.update(tid, stage="extract", stageLabel="正在解压 icons-common.zip (2/2)")
+    assert tm.list_tasks()[0]["stage"] == "extracting"
+
+    # 验证完成态
+    tm.finish(tid, {"ok": True})
+    t_done = tm.list_tasks()[0]
+    assert t_done["stage"] == "done"
+    assert t_done["percent"] == 100.0
+    assert t_done["done"] is True
+    assert t_done["error"] is None
+
+    # 验证失败态
+    tid2, _ = tm.create_task("calc", "StarRailCalc", action="install")
+    tm.fail(tid2, "网络超时", cancelled=False)
+    t_err = next(x for x in tm.list_tasks() if x["id"] == tid2)
+    assert t_err["stage"] == "error"
+    assert t_err["done"] is True
+    assert t_err["error"] == "网络超时"

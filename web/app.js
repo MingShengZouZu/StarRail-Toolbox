@@ -405,44 +405,74 @@
       return;
     }
 
-    const stageLabel = {
-      queued: "排队中",
-      "fetching-release": "获取版本信息",
-      probing: "选择加速节点",
+    // §5.4 标准阶段状态机中文标签
+    const stageBadge = {
+      connecting: "连接镜像",
       downloading: "下载中",
-      verifying: "校验完整性",
-      extracting: "安装中",
+      verifying: "SHA256 校验",
+      extracting: "解压落盘",
       done: "已完成",
-      failed: "失败",
+      error: "失败",
       cancelled: "已取消",
     };
 
     list.innerHTML = tasks.map((t) => {
-      const pct = Math.max(0, Math.min(100, Number(t.percent || 0)));
-      const speedText = t.speedBps ? `${fmtBytes(t.speedBps)}/s` : "";
-      const sizeText = t.totalBytes
-        ? `${fmtBytes(t.downloadedBytes)} / ${fmtBytes(t.totalBytes)}`
-        : (t.downloadedBytes ? fmtBytes(t.downloadedBytes) : "");
+      const stage = t.stage || (t.status === "done" ? "done" : "connecting");
+      const isRunning = t.status === "running" && !t.done;
+      const isError = t.status === "error" || t.status === "failed" || stage === "error";
+      const isCancelled = t.status === "cancelled" || stage === "cancelled";
+      const dlDone = Number(t.downloadedBytes ?? t.dlDone ?? 0);
+      const dlTotal = Number(t.totalBytes ?? t.dlTotal ?? 0);
+      const speedBps = Number(t.speedBps || 0);
+      const mirror = String(t.mirror || t.mirrorName || "").trim();
+      const rawPct = t.percent != null
+        ? Number(t.percent)
+        : (dlTotal > 0 ? (dlDone / dlTotal) * 100 : 0);
+      const pct = Math.max(0, Math.min(100, Number.isFinite(rawPct) ? rawPct : 0));
+      const indeterminate = isRunning && (
+        stage === "connecting"
+        || stage === "verifying"
+        || (stage === "downloading" && dlTotal <= 0 && pct <= 0)
+        || (stage === "extracting" && pct <= 0)
+      );
+
+      const speedText = speedBps > 0 ? `${fmtBytes(speedBps)}/s` : "";
+      const sizeText = dlTotal > 0
+        ? `${fmtBytes(dlDone)} / ${fmtBytes(dlTotal)}`
+        : (dlDone > 0 ? fmtBytes(dlDone) : "");
+      const pctText = indeterminate ? "…" : `${pct.toFixed(1)}%`;
+      const statsText = [sizeText, speedText, pctText].filter(Boolean).join(" · ");
+      const labelText = t.error
+        ? `错误：${t.error}`
+        : (t.stageLabel || t.message || stageBadge[stage] || "");
+
+      const stageTagCls = isError ? "tag tag-error" : (stage === "done" ? "tag tag-running" : "tag");
+      const retryPacksAttr = Array.isArray(t.targetPacks) && t.targetPacks.length
+        ? ` data-retry-packs="${esc(t.targetPacks.join(","))}"`
+        : "";
+
       return `
-        <div class="task-card">
+        <div class="task-card${isError ? " is-error" : ""}">
           <div class="task-top">
-            <div>
+            <div class="task-head">
               <strong>${esc(t.moduleName || t.moduleId)}</strong>
-              <span class="tag" style="margin-left:8px;">${esc(stageLabel[t.stage] || t.stage)}</span>
-              ${t.mirrorName ? `<span class="tag tag-accent" style="margin-left:6px;">${esc(t.mirrorName)}</span>` : ""}
+              <span class="${stageTagCls}">${esc(stageBadge[stage] || stage)}</span>
+              ${mirror ? `<span class="tag tag-mirror" title="当前命中镜像源">${esc(mirror)}</span>` : ""}
             </div>
-            <div>
-              ${t.status === "running"
+            <div class="task-actions">
+              ${isRunning
                 ? `<button class="btn btn-danger btn-sm" data-cancel-task="${esc(t.id)}">取消</button>`
-                : (t.status === "failed" || t.status === "cancelled")
-                  ? `<button class="btn btn-ghost btn-sm" data-retry-mod="${esc(t.moduleId)}">重试</button>`
+                : (isError || isCancelled)
+                  ? `<button class="btn btn-ghost btn-sm" data-retry-mod="${esc(t.moduleId)}" data-retry-action="${esc(t.action || "install")}"${retryPacksAttr}>切换镜像重试</button>`
                   : `<span class="tag tag-running">完成</span>`}
             </div>
           </div>
-          <div class="progress-track"><div class="progress-fill" style="width:${pct.toFixed(1)}%"></div></div>
+          <div class="progress-track">
+            <div class="progress-fill${indeterminate ? " is-indeterminate" : ""}${isError ? " is-error" : ""}" style="width:${pct.toFixed(1)}%"></div>
+          </div>
           <div class="task-meta">
-            <span>${esc(t.error ? `错误：${t.error}` : (t.message || ""))}</span>
-            <span>${[sizeText, speedText, `${pct.toFixed(1)}%`].filter(Boolean).join(" · ")}</span>
+            <span class="task-label${isError ? " is-error" : ""}" title="${esc(labelText)}">${esc(labelText)}</span>
+            <span class="task-stats">${esc(statsText)}</span>
           </div>
         </div>
       `;
@@ -803,7 +833,22 @@
       }
       const rbtn = e.target.closest("button[data-retry-mod]");
       if (rbtn) {
-        await api(`/api/modules/${rbtn.dataset.retryMod}/install`, { method: "POST" }).catch((err) => toast(err.message, "err"));
+        const modId = rbtn.dataset.retryMod;
+        const action = rbtn.dataset.retryAction || "install";
+        if (modId === "core" || action === "sync") {
+          const packsRaw = (rbtn.dataset.retryPacks || "").trim();
+          const packs = packsRaw ? packsRaw.split(",").filter(Boolean) : undefined;
+          await api("/api/coredata/sync", {
+            method: "POST",
+            body: JSON.stringify({ packs, switchMirror: true }),
+          }).catch((err) => toast(err.message, "err"));
+        } else {
+          await api(`/api/modules/${modId}/install`, {
+            method: "POST",
+            body: JSON.stringify({ switchMirror: true }),
+          }).catch((err) => toast(err.message, "err"));
+        }
+        toast("已切换镜像并重新启动下载", "ok");
         pollTasks();
       }
     });
